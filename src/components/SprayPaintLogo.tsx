@@ -5,24 +5,34 @@ import * as THREE from "three";
 /**
  * SprayPaintLogo (Three.js / R3F)
  * ----------------------------------------------------------------------------
- * Renders an SVG logo as a texture and reveals it left→right inside a custom
- * GLSL shader that simulates spray-paint overspray (noise-based dithered edge,
- * speckle, soft halo). A GPU points system spawns particles at the moving
- * "nozzle" for live spray feedback. Optional drips render as thin meshes.
- *
- * HOW TO USE YOUR OWN LOGO:
- *   Option A — pass `svgPaths`: an array of SVG path `d` strings.
- *   Option B — pass `svgMarkup`: a full <svg>…</svg> string.
- *   Option C — pass `children` (rendered to a hidden SVG → canvas → texture).
+ * Three ways to provide your logo:
+ *   1. `text` + `font`  — quickest. Renders as graffiti-style SVG <text>.
+ *   2. `svgPaths`       — array of SVG path `d` strings (your real logo).
+ *   3. `svgMarkup`      — full <svg>…</svg> string.
  *
  *   👉 SEARCH FOR  "PASTE YOUR SVG PATHS HERE"  to swap the demo logo.
+ *
+ * The chosen artwork is rasterized to a CanvasTexture, then revealed
+ * left→right by a custom GLSL shader simulating spray-paint overspray
+ * (fbm-noise feathered edge + dithered speckle). A GPU points system spawns
+ * particles at the moving nozzle; optional drips render as thin meshes.
  * ----------------------------------------------------------------------------
  */
 
 export interface SprayPaintLogoProps {
+  /** Plain text rendered in a graffiti font. */
+  text?: string;
+  /** CSS font-family used when rendering `text`. Default: "Rubik Wet Paint". */
+  font?: string;
+  /** Font weight to use when rendering text. */
+  fontWeight?: number | string;
+  /** Array of SVG path `d` strings. */
   svgPaths?: string[];
+  /** Or a full <svg>…</svg> string. */
   svgMarkup?: string;
+  /** Reserved for SVG children — currently unused; prefer svgMarkup/svgPaths. */
   children?: ReactNode;
+  /** viewBox of your SVG (ignored when `text` is supplied). */
   viewBox?: string;
   color?: string;
   sprayColor?: string;
@@ -38,6 +48,7 @@ export interface SprayPaintLogoProps {
 const DEMO_VIEWBOX = "0 0 600 160";
 
 // ---------- PASTE YOUR SVG PATHS HERE ----------
+// Replace with your own paths, OR just use the `text` prop instead.
 const DEMO_PATHS: string[] = [
   "M40 30 C 20 30 20 130 40 130 L 90 130 L 90 90 L 65 90",
   "M120 130 L 120 30 L 170 30 C 200 30 200 75 170 75 L 130 75 L 175 130",
@@ -50,21 +61,83 @@ const DEMO_PATHS: string[] = [
 ];
 // -----------------------------------------------
 
-function buildSvgMarkup(
-  viewBox: string,
-  color: string,
-  paths?: string[],
-  custom?: string,
-): string {
-  if (custom) return custom;
-  const list = paths ?? DEMO_PATHS;
+interface BuildResult {
+  markup: string;
+  width: number;
+  height: number;
+}
+
+/** Measure text using an offscreen 2D canvas so the SVG viewBox fits tight. */
+function measureText(text: string, font: string, weight: number | string, sizePx: number) {
+  const c = document.createElement("canvas");
+  const ctx = c.getContext("2d")!;
+  ctx.font = `${weight} ${sizePx}px "${font}", system-ui, sans-serif`;
+  const m = ctx.measureText(text);
+  const ascent = m.actualBoundingBoxAscent || sizePx * 0.8;
+  const descent = m.actualBoundingBoxDescent || sizePx * 0.3;
+  const width = Math.max(1, m.width);
+  return { width, ascent, descent, height: ascent + descent };
+}
+
+function buildSvg(props: {
+  text?: string;
+  font: string;
+  fontWeight: number | string;
+  color: string;
+  svgPaths?: string[];
+  svgMarkup?: string;
+  viewBox: string;
+}): BuildResult {
+  const { text, font, fontWeight, color, svgPaths, svgMarkup, viewBox } = props;
+
+  // Embed a Google Fonts @import INSIDE the SVG so it loads in the offscreen <img>.
+  const fontFamilyEnc = encodeURIComponent(font).replace(/%20/g, "+");
+  const fontImport = `@import url('https://fonts.googleapis.com/css2?family=${fontFamilyEnc}&display=swap');`;
+
+  if (text) {
+    const sizePx = 240;
+    const m = measureText(text, font, fontWeight, sizePx);
+    const padX = sizePx * 0.35;
+    const padY = sizePx * 0.25;
+    const w = Math.ceil(m.width + padX * 2);
+    const h = Math.ceil(m.height + padY * 2);
+    const baseline = padY + m.ascent;
+    const markup = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}">
+<defs><style type="text/css"><![CDATA[
+${fontImport}
+.tag { font-family: "${font}", system-ui, sans-serif; font-weight: ${fontWeight}; font-size: ${sizePx}px; fill: ${color}; }
+]]></style></defs>
+<text x="${padX}" y="${baseline}" class="tag">${escapeXml(text)}</text>
+</svg>`;
+    return { markup, width: w, height: h };
+  }
+
+  if (svgMarkup) {
+    const vb = parseViewBox(viewBox);
+    return { markup: svgMarkup, width: vb.w, height: vb.h };
+  }
+
+  const list = svgPaths ?? DEMO_PATHS;
+  const vb = parseViewBox(viewBox);
   const strokes = list
     .map(
       (d) =>
         `<path d="${d}" fill="none" stroke="${color}" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>`,
     )
     .join("");
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}">${strokes}</svg>`;
+  const markup = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}">${strokes}</svg>`;
+  return { markup, width: vb.w, height: vb.h };
+}
+
+function escapeXml(s: string) {
+  return s.replace(/[<>&"']/g, (c) =>
+    c === "<" ? "&lt;" : c === ">" ? "&gt;" : c === "&" ? "&amp;" : c === '"' ? "&quot;" : "&apos;",
+  );
+}
+
+function parseViewBox(vb: string) {
+  const p = vb.split(/\s+/).map(Number);
+  return { w: p[2] || 600, h: p[3] || 160 };
 }
 
 function svgToCanvas(svg: string, width: number, height: number): Promise<HTMLCanvasElement> {
@@ -72,6 +145,7 @@ function svgToCanvas(svg: string, width: number, height: number): Promise<HTMLCa
     const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const img = new Image();
+    img.crossOrigin = "anonymous";
     img.onload = () => {
       const c = document.createElement("canvas");
       c.width = width;
@@ -101,15 +175,12 @@ void main() {
 const revealFrag = /* glsl */ `
 precision highp float;
 uniform sampler2D uLogo;
-uniform float uProgress;     // 0..1
+uniform float uProgress;
 uniform vec3  uColor;
 uniform vec3  uSprayColor;
 uniform float uTime;
-uniform float uAspect;       // width/height
-
 varying vec2 vUv;
 
-// hash / noise
 float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float noise(vec2 p){
   vec2 i = floor(p); vec2 f = fract(p);
@@ -131,32 +202,26 @@ void main(){
   float logoMask = logo.a;
   if (logoMask < 0.01) discard;
 
-  // Reveal edge with feathered noisy boundary
   float edge = uProgress;
-  float feather = 0.06;
-  // distort the boundary with fbm so it looks like overspray, not a wipe
-  float n = fbm(vec2(vUv.x * 12.0, vUv.y * 8.0));
-  float boundary = edge + (n - 0.5) * 0.08;
+  float feather = 0.07;
+  float n = fbm(vec2(vUv.x * 14.0, vUv.y * 9.0));
+  float boundary = edge + (n - 0.5) * 0.09;
   float reveal = smoothstep(boundary - feather, boundary, vUv.x);
-  // dithered speckle inside the feather band
-  float speckle = step(0.55, hash(vUv * 800.0 + uTime));
+
+  float speckle = step(0.55, hash(vUv * 900.0 + uTime));
   float bandDist = abs(vUv.x - edge);
-  float band = exp(-bandDist * 30.0);
+  float band = exp(-bandDist * 28.0);
   float dither = speckle * band * 0.9;
 
   float fillAlpha = clamp(1.0 - reveal + dither, 0.0, 1.0);
 
-  // Subtle paint texture
-  float grain = fbm(vUv * vec2(120.0, 60.0));
-  vec3 col = mix(uColor * 0.85, uColor, grain);
-
-  // Soft overspray halo just past the edge (slightly outside logo too — but we discard outside)
-  float halo = exp(-bandDist * 12.0) * 0.25;
+  float grain = fbm(vUv * vec2(140.0, 70.0));
+  vec3 col = mix(uColor * 0.78, uColor, grain);
+  float halo = exp(-bandDist * 10.0) * 0.3;
   col = mix(col, uSprayColor, halo * (1.0 - reveal));
 
   gl_FragColor = vec4(col, fillAlpha * logoMask);
-}
-`;
+}`;
 
 // ---------------- Reveal mesh ----------------
 function LogoMesh({
@@ -180,7 +245,6 @@ function LogoMesh({
       uColor: { value: new THREE.Color(color) },
       uSprayColor: { value: new THREE.Color(sprayColor) },
       uTime: { value: 0 },
-      uAspect: { value: aspect },
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [texture],
@@ -199,7 +263,6 @@ function LogoMesh({
     matRef.current.uniforms.uTime.value = state.clock.elapsedTime;
   });
 
-  // Plane sized to aspect; height = 1
   return (
     <mesh>
       <planeGeometry args={[aspect, 1, 1, 1]} />
@@ -255,8 +318,8 @@ function Particles({
 }) {
   const geomRef = useRef<THREE.BufferGeometry | null>(null);
   const matRef = useRef<THREE.ShaderMaterial | null>(null);
+  const readyRef = useRef(false);
 
-  // CPU-side state arrays
   const positions = useMemo(() => new Float32Array(PARTICLE_COUNT * 3), []);
   const sizes = useMemo(() => new Float32Array(PARTICLE_COUNT), []);
   const alphas = useMemo(() => new Float32Array(PARTICLE_COUNT), []);
@@ -268,6 +331,7 @@ function Particles({
     geomRef.current.setAttribute("position", new THREE.BufferAttribute(positions, 3));
     geomRef.current.setAttribute("aSize", new THREE.BufferAttribute(sizes, 1));
     geomRef.current.setAttribute("aAlpha", new THREE.BufferAttribute(alphas, 1));
+    readyRef.current = true;
   }, [positions, sizes, alphas]);
 
   const uniforms = useMemo(
@@ -283,9 +347,12 @@ function Particles({
 
   useFrame((_, dt) => {
     const geom = geomRef.current;
-    if (!geom) return;
+    if (!geom || !readyRef.current) return;
+    const posAttr = geom.attributes.position as THREE.BufferAttribute | undefined;
+    const sizeAttr = geom.attributes.aSize as THREE.BufferAttribute | undefined;
+    const alphaAttr = geom.attributes.aAlpha as THREE.BufferAttribute | undefined;
+    if (!posAttr || !sizeAttr || !alphaAttr) return;
 
-    // Spawn particles around current nozzle (only while spraying)
     const spawnCount = active.current ? Math.floor(2 + density * 18) : 0;
     const nozzleX = (progress.current - 0.5) * aspect;
     for (let i = 0; i < spawnCount; i++) {
@@ -302,7 +369,6 @@ function Particles({
       alphas[idx] = Math.random() * 0.55 + 0.25;
     }
 
-    // Update
     for (let i = 0; i < PARTICLE_COUNT; i++) {
       if (alphas[i] <= 0) continue;
       positions[i * 3 + 0] += velocities[i * 2 + 0] * dt;
@@ -311,9 +377,9 @@ function Particles({
       if (alphas[i] < 0) alphas[i] = 0;
     }
 
-    (geom.attributes.position as THREE.BufferAttribute).needsUpdate = true;
-    (geom.attributes.aSize as THREE.BufferAttribute).needsUpdate = true;
-    (geom.attributes.aAlpha as THREE.BufferAttribute).needsUpdate = true;
+    posAttr.needsUpdate = true;
+    sizeAttr.needsUpdate = true;
+    alphaAttr.needsUpdate = true;
   });
 
   return (
@@ -332,7 +398,7 @@ function Particles({
   );
 }
 
-// ---------------- Drips (instanced thin meshes) ----------------
+// ---------------- Drips ----------------
 interface DripState {
   x: number;
   y: number;
@@ -361,11 +427,9 @@ function Drips({
   const meshesRef = useRef<THREE.Mesh[]>([]);
   const MAX = 24;
 
-  // Pre-create meshes
   useEffect(() => {
     if (!groupRef.current) return;
     const g = groupRef.current;
-    // clear
     while (g.children.length) g.remove(g.children[0]);
     meshesRef.current = [];
     for (let i = 0; i < MAX; i++) {
@@ -392,7 +456,6 @@ function Drips({
 
   useFrame((_, dt) => {
     if (!enabled) return;
-    // chance to spawn
     if (active.current && Math.random() < 0.04 && dripsRef.current.length < MAX) {
       const nozzleX = (progress.current - 0.5) * aspect;
       dripsRef.current.push({
@@ -405,7 +468,6 @@ function Drips({
         alpha: Math.random() * 0.5 + 0.4,
       });
     }
-
     const meshes = meshesRef.current;
     for (let i = 0; i < meshes.length; i++) {
       const d = dripsRef.current[i];
@@ -421,7 +483,6 @@ function Drips({
       m.position.set(d.x, d.y - d.len / 2, 0.02);
       (m.material as THREE.MeshBasicMaterial).opacity = d.alpha;
     }
-    // cull faded
     dripsRef.current = dripsRef.current.filter((d) => d.alpha > 0.02);
   });
 
@@ -458,7 +519,6 @@ function Scene({
   const startRef = useRef<number | null>(null);
   const reducedRef = useRef(false);
 
-  // Fit camera so plane (width=aspect, height=1) exactly fills container
   useEffect(() => {
     if (!(camera instanceof THREE.OrthographicCamera)) return;
     const containerAspect = size.width / size.height;
@@ -487,7 +547,6 @@ function Scene({
     return () => mq.removeEventListener?.("change", h);
   }, []);
 
-  // Reset on playKey
   useEffect(() => {
     startRef.current = null;
     progress.current = 0;
@@ -541,10 +600,13 @@ function Scene({
 
 // ---------------- Public component ----------------
 export function SprayPaintLogo({
+  text,
+  font = "Rubik Wet Paint",
+  fontWeight = 400,
   svgPaths,
   svgMarkup,
   viewBox = DEMO_VIEWBOX,
-  color = "#f5f5f5",
+  color = "#0c0c0d",
   sprayColor,
   duration = 4500,
   delay = 200,
@@ -560,27 +622,48 @@ export function SprayPaintLogo({
   const wrapRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    const vb = viewBox.split(/\s+/).map(Number);
-    const w = vb[2] || 600;
-    const h = vb[3] || 160;
-    const TEX_W = 1024;
-    const TEX_H = Math.round(TEX_W * (h / w));
-    setAspect(w / h);
-
-    const markup = buildSvgMarkup(viewBox, color, svgPaths, svgMarkup);
     let cancelled = false;
-    svgToCanvas(markup, TEX_W, TEX_H).then((c) => {
+
+    const run = async () => {
+      // Wait for fonts so the rasterized SVG measures correctly
+      if ("fonts" in document) {
+        try {
+          await (document as Document & { fonts: { load: (s: string) => Promise<unknown>; ready: Promise<unknown> } }).fonts.load(`240px "${font}"`);
+          await document.fonts.ready;
+        } catch {
+          /* ignore */
+        }
+      }
       if (cancelled) return;
-      const tex = new THREE.CanvasTexture(c);
-      tex.minFilter = THREE.LinearFilter;
-      tex.magFilter = THREE.LinearFilter;
-      tex.anisotropy = 4;
-      setTexture(tex);
-    });
+
+      const built = buildSvg({ text, font, fontWeight, color, svgPaths, svgMarkup, viewBox });
+      const a = built.width / built.height;
+      setAspect(a);
+
+      // Render at high DPI for crisp edges
+      const TARGET_W = 1600;
+      const scale = TARGET_W / built.width;
+      const texW = Math.round(built.width * scale);
+      const texH = Math.round(built.height * scale);
+
+      try {
+        const c = await svgToCanvas(built.markup, texW, texH);
+        if (cancelled) return;
+        const tex = new THREE.CanvasTexture(c);
+        tex.minFilter = THREE.LinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.anisotropy = 4;
+        setTexture(tex);
+      } catch (e) {
+        console.error("SprayPaintLogo: failed to rasterize SVG", e);
+      }
+    };
+
+    run();
     return () => {
       cancelled = true;
     };
-  }, [viewBox, color, svgPaths, svgMarkup]);
+  }, [text, font, fontWeight, viewBox, color, svgPaths, svgMarkup]);
 
   useEffect(() => {
     if (!wrapRef.current) return;
