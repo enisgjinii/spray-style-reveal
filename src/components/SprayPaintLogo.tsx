@@ -341,8 +341,7 @@ function Particles({
   );
 
   useEffect(() => {
-    if (matRef.current)
-      (matRef.current.uniforms.uColor.value as THREE.Color).set(sprayColor);
+    if (matRef.current) (matRef.current.uniforms.uColor.value as THREE.Color).set(sprayColor);
   }, [sprayColor]);
 
   useFrame((_, dt) => {
@@ -628,7 +627,11 @@ export function SprayPaintLogo({
       // Wait for fonts so the rasterized SVG measures correctly
       if ("fonts" in document) {
         try {
-          await (document as Document & { fonts: { load: (s: string) => Promise<unknown>; ready: Promise<unknown> } }).fonts.load(`240px "${font}"`);
+          await (
+            document as Document & {
+              fonts: { load: (s: string) => Promise<unknown>; ready: Promise<unknown> };
+            }
+          ).fonts.load(`240px "${font}"`);
           await document.fonts.ready;
         } catch {
           /* ignore */

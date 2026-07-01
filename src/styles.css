@@ -142,3 +142,29 @@
     color: var(--color-foreground);
   }
 }
+
+@keyframes can-shake {
+  0%,
+  100% {
+    transform: translate(-30%, -60%) rotate(0deg);
+  }
+  15% {
+    transform: translate(-32%, -58%) rotate(-8deg);
+  }
+  30% {
+    transform: translate(-28%, -62%) rotate(7deg);
+  }
+  45% {
+    transform: translate(-31%, -59%) rotate(-6deg);
+  }
+  60% {
+    transform: translate(-29%, -61%) rotate(5deg);
+  }
+  75% {
+    transform: translate(-30%, -60%) rotate(-4deg);
+  }
+}
+
+.animate-can-shake {
+  animation: can-shake 0.12s ease-in-out infinite;
+}
