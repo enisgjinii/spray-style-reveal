@@ -90,12 +90,6 @@ function Index() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.15, duration: 0.5 }}
         >
-          <p
-            className="text-center text-[10px] font-medium uppercase tracking-[0.35em] sm:text-xs"
-            style={{ color: isDark ? "rgba(255,255,255,0.35)" : "rgba(0,0,0,0.35)" }}
-          >
-            Live spray reveal
-          </p>
         </motion.div>
       </main>
     </div>
