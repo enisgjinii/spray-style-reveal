@@ -31,7 +31,10 @@ export const Route = createFileRoute("/")({
 });
 
 function Index() {
-  const [theme, setTheme] = useState<SprayTheme>("dark");
+  const [theme, setTheme] = useState<SprayTheme>(() => {
+    if (typeof window === "undefined") return "dark";
+    return getStoredTheme() ?? "dark";
+  });
   const [loop, setLoop] = useState(false);
   const [playKey, setPlayKey] = useState(0);
   const [progress, setProgress] = useState(0);
@@ -40,15 +43,20 @@ function Index() {
   const isDark = theme === "dark";
 
   useEffect(() => {
-    setTheme(getStoredTheme() ?? "dark");
-  }, []);
-
-  useEffect(() => {
     if (typeof document === "undefined") return;
     document.documentElement.classList.toggle("dark", isDark);
     document.documentElement.style.colorScheme = theme;
-    window.localStorage.setItem(THEME_STORAGE_KEY, theme);
   }, [isDark, theme]);
+
+  const handleThemeToggle = useCallback(() => {
+    setTheme((current) => {
+      const next = current === "dark" ? "light" : "dark";
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem(THEME_STORAGE_KEY, next);
+      }
+      return next;
+    });
+  }, []);
 
   const handleProgress = useCallback((value: number, nextPhase: SprayPhase) => {
     setProgress(value);
@@ -78,7 +86,7 @@ function Index() {
           loop={loop}
           progress={progress}
           phase={phase}
-          onThemeToggle={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+          onThemeToggle={handleThemeToggle}
           onReplay={() => setPlayKey((k) => k + 1)}
           onLoopChange={setLoop}
         />

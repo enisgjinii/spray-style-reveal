@@ -11,10 +11,11 @@ import { UNDERGROUND_RADIO_LETTERS } from "@/data/underground-radio-letters";
 import { SprayCanMotion3D } from "@/components/SprayCanMotion3D";
 import {
   computeFitTransform,
-  drawSpraySplat,
   getResponsivePadding,
   pickLayout,
   prepareLetter,
+  spawnSprayParticles,
+  sprayStamp,
   toCanvasPoint,
   updateAndDrawParticles,
   type LetterLayout,
@@ -38,7 +39,7 @@ export interface UndergroundRadioSprayProps {
 }
 
 const SHAKE_MS_DEFAULT = 900;
-const LETTER_MS_DEFAULT = 1100;
+const LETTER_MS_DEFAULT = 1400;
 /** High-res letter raster — viewport fit handles final scale. */
 const BASE_LETTER_HEIGHT = 360;
 const UNDERGROUND_BREAK = 11;
@@ -137,6 +138,8 @@ export function UndergroundRadioSpray({
   const startTimeRef = useRef<number | null>(null);
   const phaseRef = useRef<Phase>("idle");
   const letterIndexRef = useRef(0);
+  const letterProgressRef = useRef(0);
+  const lastStampIdxRef = useRef(-1);
   const fitRef = useRef(computeFitTransform(1, 1, 1, 1, 48));
   const dprRef = useRef(1);
   const viewportRef = useRef({ w: 0, h: 0 });
@@ -155,6 +158,9 @@ export function UndergroundRadioSpray({
   const [sprayActive, setSprayActive] = useState(false);
   const [playKey, setPlayKey] = useState(0);
 
+  const readyRef = useRef(false);
+  readyRef.current = ready;
+
   const tiltX = useMotionValue(0);
   const tiltY = useMotionValue(0);
   const stageRotateX = useSpring(useTransform(tiltY, [-0.5, 0.5], [10, -10]), {
@@ -170,9 +176,7 @@ export function UndergroundRadioSpray({
   const bgColor = theme === "dark" ? "#000000" : "#ffffff";
   const paintColor = theme === "dark" ? "#ffffff" : "#000000";
   const particleColor = paintColor;
-  const shadowColor = theme === "dark" ? "rgba(0,0,0,0.9)" : "rgba(0,0,0,0.28)";
-  const edgeColor = theme === "dark" ? "rgba(120,120,120,0.65)" : "rgba(255,255,255,0.7)";
-  const highlightColor = theme === "dark" ? "rgba(255,255,255,0.42)" : "rgba(0,0,0,0.16)";
+  const shadowColor = theme === "dark" ? "rgba(0,0,0,0.55)" : "rgba(0,0,0,0.2)";
 
   const resetAnimation = useCallback(() => {
     if (loopTimeoutRef.current !== null) {
@@ -182,6 +186,8 @@ export function UndergroundRadioSpray({
     startTimeRef.current = null;
     phaseRef.current = "idle";
     letterIndexRef.current = 0;
+    letterProgressRef.current = 0;
+    lastStampIdxRef.current = -1;
     particlesRef.current = [];
     setShowCan(true);
     setSprayActive(false);
@@ -204,65 +210,124 @@ export function UndergroundRadioSpray({
     setPlayKey((k) => k + 1);
   }, [resetAnimation]);
 
-  const drawLetterDepth = useCallback(
+  const drawLetterPaint = useCallback(
     (
       targetCtx: CanvasRenderingContext2D,
       canvas: HTMLCanvasElement,
       letter: LetterLayout,
       fit: ReturnType<typeof computeFitTransform>,
-      alpha: number,
       mask?: HTMLCanvasElement,
     ) => {
       const lx = fit.offsetX + letter.x * fit.scale;
       const ly = fit.offsetY + letter.y * fit.scale;
       const lw = letter.width * fit.scale;
       const lh = letter.height * fit.scale;
-      const depth = Math.max(2, 11 * fit.scale);
 
       const layer = document.createElement("canvas");
       layer.width = canvas.width;
       layer.height = canvas.height;
       const lctx = layer.getContext("2d")!;
-      lctx.globalAlpha = alpha;
+
       lctx.shadowColor = shadowColor;
-      lctx.shadowBlur = 28 * fit.scale;
-      lctx.shadowOffsetX = depth * 2;
-      lctx.shadowOffsetY = depth * 2.2;
+      lctx.shadowBlur = 10 * fit.scale;
+      lctx.shadowOffsetY = 4 * fit.scale;
       lctx.drawImage(letter.image, lx, ly, lw, lh);
 
       lctx.shadowBlur = 0;
       lctx.globalCompositeOperation = "source-atop";
-      const bevel = lctx.createLinearGradient(lx, ly, lx + lw, ly + lh);
-      bevel.addColorStop(0, highlightColor);
-      bevel.addColorStop(0.35, "rgba(255,255,255,0)");
-      bevel.addColorStop(0.72, "rgba(0,0,0,0)");
-      bevel.addColorStop(1, edgeColor);
-      lctx.fillStyle = bevel;
-      lctx.fillRect(lx, ly, lw, lh);
-
-      lctx.globalCompositeOperation = "destination-over";
-      lctx.globalAlpha = alpha * 0.78;
-      for (let i = 1; i <= 9; i++) {
-        lctx.drawImage(letter.image, lx + i * depth * 0.11, ly + i * depth * 0.14, lw, lh);
-      }
-
-      lctx.globalCompositeOperation = "source-atop";
-      lctx.globalAlpha = alpha * 0.35;
-      const spec = lctx.createLinearGradient(lx, ly, lx + lw * 0.35, ly + lh * 0.2);
-      spec.addColorStop(0, "rgba(255,255,255,0.55)");
-      spec.addColorStop(1, "rgba(255,255,255,0)");
-      lctx.fillStyle = spec;
+      lctx.fillStyle = theme === "dark" ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.05)";
       lctx.fillRect(lx, ly, lw, lh);
 
       if (mask) {
         lctx.globalCompositeOperation = "destination-in";
-        lctx.globalAlpha = 1;
         lctx.drawImage(mask, 0, 0);
       }
 
       targetCtx.drawImage(layer, 0, 0);
     },
-    [shadowColor, edgeColor, highlightColor],
+    [shadowColor, theme],
+  );
+
+  const drawSceneBackground = useCallback(
+    (bgCtx: CanvasRenderingContext2D, bgCanvas: HTMLCanvasElement) => {
+      bgCtx.fillStyle = bgColor;
+      bgCtx.fillRect(0, 0, bgCanvas.width, bgCanvas.height);
+
+      const glow = bgCtx.createRadialGradient(
+        bgCanvas.width * 0.46,
+        bgCanvas.height * 0.42,
+        0,
+        bgCanvas.width * 0.5,
+        bgCanvas.height * 0.45,
+        Math.max(bgCanvas.width, bgCanvas.height) * 0.72,
+      );
+      if (theme === "dark") {
+        glow.addColorStop(0, "rgba(255,255,255,0.08)");
+        glow.addColorStop(0.5, "rgba(255,255,255,0.02)");
+        glow.addColorStop(1, "rgba(0,0,0,0.58)");
+      } else {
+        glow.addColorStop(0, "rgba(0,0,0,0.035)");
+        glow.addColorStop(0.6, "rgba(0,0,0,0.01)");
+        glow.addColorStop(1, "rgba(0,0,0,0.08)");
+      }
+      bgCtx.fillStyle = glow;
+      bgCtx.fillRect(0, 0, bgCanvas.width, bgCanvas.height);
+
+      bgCtx.globalAlpha = theme === "dark" ? 0.08 : 0.045;
+      bgCtx.fillStyle = theme === "dark" ? "#ffffff" : "#000000";
+      const grain = Math.min(260, Math.floor((bgCanvas.width * bgCanvas.height) / 8000));
+      for (let i = 0; i < grain; i++) {
+        bgCtx.fillRect((i * 137.5) % bgCanvas.width, (i * 79.3) % bgCanvas.height, 1, 1);
+      }
+      bgCtx.globalAlpha = 1;
+
+      const vignette = bgCtx.createRadialGradient(
+        bgCanvas.width * 0.5,
+        bgCanvas.height * 0.48,
+        Math.min(bgCanvas.width, bgCanvas.height) * 0.2,
+        bgCanvas.width * 0.5,
+        bgCanvas.height * 0.5,
+        Math.max(bgCanvas.width, bgCanvas.height) * 0.85,
+      );
+      vignette.addColorStop(0, "rgba(0,0,0,0)");
+      vignette.addColorStop(1, theme === "dark" ? "rgba(0,0,0,0.55)" : "rgba(0,0,0,0.12)");
+      bgCtx.fillStyle = vignette;
+      bgCtx.fillRect(0, 0, bgCanvas.width, bgCanvas.height);
+
+      const floor = bgCtx.createLinearGradient(0, bgCanvas.height * 0.72, 0, bgCanvas.height);
+      floor.addColorStop(0, "rgba(0,0,0,0)");
+      floor.addColorStop(1, theme === "dark" ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.04)");
+      bgCtx.fillStyle = floor;
+      bgCtx.fillRect(0, bgCanvas.height * 0.65, bgCanvas.width, bgCanvas.height * 0.35);
+    },
+    [bgColor, theme],
+  );
+
+  const drawCompositeFrame = useCallback(
+    (letterIndex: number, maskCanvas?: HTMLCanvasElement | null) => {
+      const bgCanvas = bgCanvasRef.current;
+      const canvas = canvasRef.current;
+      const accumulated = accumulatedRef.current;
+      if (!bgCanvas || !canvas || !accumulated) return;
+
+      const bgCtx = bgCanvas.getContext("2d");
+      const ctx = canvas.getContext("2d");
+      if (!bgCtx || !ctx) return;
+
+      const layouts = layoutsRef.current;
+      const fit = fitRef.current;
+
+      drawSceneBackground(bgCtx, bgCanvas);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(accumulated, 0, 0);
+
+      if (letterIndex < layouts.length) {
+        drawLetterPaint(ctx, canvas, layouts[letterIndex], fit, maskCanvas ?? undefined);
+      }
+
+      updateAndDrawParticles(particlesRef.current, ctx, 1 / 60, particleColor);
+    },
+    [drawLetterPaint, drawSceneBackground, particleColor],
   );
 
   const repaintAccumulated = useCallback(
@@ -277,11 +342,55 @@ export function UndergroundRadioSpray({
       const layouts = layoutsRef.current;
       const fit = fitRef.current;
       for (let i = 0; i < throughIndex && i < layouts.length; i++) {
-        drawLetterDepth(accCtx, canvas, layouts[i], fit, 1);
+        drawLetterPaint(accCtx, canvas, layouts[i], fit);
       }
     },
-    [drawLetterDepth],
+    [drawLetterPaint],
   );
+
+  const refreshThemeVisuals = useCallback(() => {
+    const maskCanvas = maskCanvasRef.current;
+    const completed = letterIndexRef.current;
+    const layouts = layoutsRef.current;
+
+    repaintAccumulated(completed);
+
+    if (phaseRef.current === "spray" && completed < layouts.length && maskCanvas) {
+      const maskCtx = maskCanvas.getContext("2d");
+      maskCtx?.clearRect(0, 0, maskCanvas.width, maskCanvas.height);
+      lastStampIdxRef.current = -1;
+
+      const letter = layouts[completed];
+      const progress = letterProgressRef.current;
+      if (progress > 0 && letter.pathPoints.length >= 2) {
+        const fit = fitRef.current;
+        const pts = letter.pathPoints;
+        const endIdx = Math.max(1, Math.floor(progress * (pts.length - 1)));
+        const splatR = Math.max(5, 9 * fit.scale);
+
+        for (let i = 0; i <= endIdx; i++) {
+          const canvasPt = toCanvasPoint(letter, pts[i], fit);
+          const prev = pts[Math.max(0, i - 1)];
+          const angle = Math.atan2(pts[i].y - prev.y, pts[i].x - prev.x);
+          sprayStamp(maskCtx!, canvasPt.x, canvasPt.y, splatR, paintColor, angle, 0.9);
+        }
+        lastStampIdxRef.current = endIdx;
+      }
+    }
+
+    drawCompositeFrame(completed, maskCanvas);
+  }, [drawCompositeFrame, paintColor, repaintAccumulated]);
+
+  const paintColorRef = useRef(paintColor);
+  const particleColorRef = useRef(particleColor);
+  const drawCompositeFrameRef = useRef(drawCompositeFrame);
+  const drawLetterPaintRef = useRef(drawLetterPaint);
+  const drawSceneBackgroundRef = useRef(drawSceneBackground);
+  paintColorRef.current = paintColor;
+  particleColorRef.current = particleColor;
+  drawCompositeFrameRef.current = drawCompositeFrame;
+  drawLetterPaintRef.current = drawLetterPaint;
+  drawSceneBackgroundRef.current = drawSceneBackground;
 
   const applyResponsiveLayout = useCallback(() => {
     const container = containerRef.current;
@@ -349,10 +458,9 @@ export function UndergroundRadioSpray({
 
     const bgCtx = bgCanvas.getContext("2d");
     if (bgCtx) {
-      bgCtx.fillStyle = bgColor;
-      bgCtx.fillRect(0, 0, bgCanvas.width, bgCanvas.height);
+      drawSceneBackground(bgCtx, bgCanvas);
     }
-  }, [repaintAccumulated, bgColor, canX, canY]);
+  }, [repaintAccumulated, drawSceneBackground, canX, canY]);
 
   useEffect(() => {
     let cancelled = false;
@@ -366,14 +474,28 @@ export function UndergroundRadioSpray({
       if (cancelled) return;
 
       preparedRef.current = prepared;
-      setReady(true);
+      if (readyRef.current) {
+        applyResponsiveLayout();
+        refreshThemeVisuals();
+      } else {
+        setReady(true);
+      }
     };
 
     load();
     return () => {
       cancelled = true;
     };
-  }, [paintColor]);
+  }, [paintColor, applyResponsiveLayout, refreshThemeVisuals]);
+
+  useEffect(() => {
+    if (!ready) return;
+    const bgCanvas = bgCanvasRef.current;
+    const bgCtx = bgCanvas?.getContext("2d");
+    if (bgCanvas && bgCtx) {
+      drawSceneBackground(bgCtx, bgCanvas);
+    }
+  }, [theme, ready, drawSceneBackground]);
 
   useEffect(() => {
     if (!ready) return;
@@ -403,7 +525,7 @@ export function UndergroundRadioSpray({
       const letter = layouts[index];
       const accCtx = accumulated.getContext("2d");
       if (!accCtx) return;
-      drawLetterDepth(accCtx, canvas, letter, fitRef.current, 1);
+      drawLetterPaintRef.current(accCtx, canvas, letter, fitRef.current);
     };
 
     const clearMask = () => {
@@ -416,110 +538,59 @@ export function UndergroundRadioSpray({
       if (pts.length < 2) return;
 
       const endIdx = Math.max(1, Math.floor(progress * (pts.length - 1)));
-      const splatR = Math.max(4, 12 * fit.scale);
+      const startIdx = Math.max(0, lastStampIdxRef.current + 1);
+      const splatR = Math.max(5, 9 * fit.scale);
 
-      for (let i = 0; i <= endIdx; i++) {
+      for (let i = startIdx; i <= endIdx; i++) {
         const canvasPt = toCanvasPoint(letter, pts[i], fit);
-        drawSpraySplat(maskCtx, canvasPt.x, canvasPt.y, splatR, 0.85, paintColor);
-        if (i % 3 === 0) {
-          drawSpraySplat(
+        const prev = pts[Math.max(0, i - 1)];
+        const angle = Math.atan2(pts[i].y - prev.y, pts[i].x - prev.x);
+
+        sprayStamp(maskCtx, canvasPt.x, canvasPt.y, splatR, paintColorRef.current, angle, 0.9);
+
+        if (i % 2 === 0) {
+          const jitter = splatR * 0.55;
+          const ox = ((i * 17) % 11) - 5;
+          const oy = ((i * 23) % 11) - 5;
+          sprayStamp(
             maskCtx,
-            canvasPt.x + (Math.random() - 0.5) * splatR * 0.6,
-            canvasPt.y + (Math.random() - 0.5) * splatR * 0.6,
-            splatR * 0.55,
+            canvasPt.x + (ox / 5) * jitter,
+            canvasPt.y + (oy / 5) * jitter,
+            splatR * 0.65,
+            paintColorRef.current,
+            angle,
             0.35,
-            paintColor,
           );
         }
       }
+      lastStampIdxRef.current = endIdx;
 
       const nozzleIdx = Math.min(endIdx, pts.length - 1);
       const nozzle = toCanvasPoint(letter, pts[nozzleIdx], fit);
+      const prev = pts[Math.max(0, nozzleIdx - 1)];
+      const nozzleAngle = Math.atan2(
+        pts[nozzleIdx].y - prev.y,
+        pts[nozzleIdx].x - prev.x,
+      );
       canX.set(nozzle.x / dpr);
       canY.set(nozzle.y / dpr);
 
-      const spawnCount = Math.floor(3 + progress * 8);
-      for (let s = 0; s < spawnCount; s++) {
-        particlesRef.current.push({
-          x: nozzle.x + (Math.random() - 0.5) * 14 * fit.scale,
-          y: nozzle.y + (Math.random() - 0.5) * 14 * fit.scale,
-          vx: (Math.random() - 0.5) * 2.5,
-          vy: (Math.random() - 0.15) * 2.8,
-          life: Math.random() * 0.45 + 0.2,
-          size: (Math.random() * 2 + 0.8) * fit.scale,
-        });
-      }
-    };
-
-    const drawSceneBackground = () => {
-      bgCtx.fillStyle = bgColor;
-      bgCtx.fillRect(0, 0, bgCanvas.width, bgCanvas.height);
-
-      const glow = bgCtx.createRadialGradient(
-        bgCanvas.width * 0.46,
-        bgCanvas.height * 0.42,
-        0,
-        bgCanvas.width * 0.5,
-        bgCanvas.height * 0.45,
-        Math.max(bgCanvas.width, bgCanvas.height) * 0.72,
+      spawnSprayParticles(
+        particlesRef.current,
+        nozzle.x,
+        nozzle.y,
+        nozzleAngle,
+        fit.scale,
+        paintColorRef.current,
+        Math.floor(5 + progress * 6),
       );
-      if (theme === "dark") {
-        glow.addColorStop(0, "rgba(255,255,255,0.08)");
-        glow.addColorStop(0.5, "rgba(255,255,255,0.02)");
-        glow.addColorStop(1, "rgba(0,0,0,0.58)");
-      } else {
-        glow.addColorStop(0, "rgba(0,0,0,0.035)");
-        glow.addColorStop(0.6, "rgba(0,0,0,0.01)");
-        glow.addColorStop(1, "rgba(0,0,0,0.08)");
-      }
-      bgCtx.fillStyle = glow;
-      bgCtx.fillRect(0, 0, bgCanvas.width, bgCanvas.height);
-
-      bgCtx.globalAlpha = theme === "dark" ? 0.08 : 0.045;
-      bgCtx.fillStyle = theme === "dark" ? "#ffffff" : "#000000";
-      const grain = Math.min(260, Math.floor((bgCanvas.width * bgCanvas.height) / 8000));
-      for (let i = 0; i < grain; i++) {
-        bgCtx.fillRect((i * 137.5) % bgCanvas.width, (i * 79.3) % bgCanvas.height, 1, 1);
-      }
-      bgCtx.globalAlpha = 1;
-
-      const vignette = bgCtx.createRadialGradient(
-        bgCanvas.width * 0.5,
-        bgCanvas.height * 0.48,
-        Math.min(bgCanvas.width, bgCanvas.height) * 0.2,
-        bgCanvas.width * 0.5,
-        bgCanvas.height * 0.5,
-        Math.max(bgCanvas.width, bgCanvas.height) * 0.85,
-      );
-      vignette.addColorStop(0, "rgba(0,0,0,0)");
-      vignette.addColorStop(1, theme === "dark" ? "rgba(0,0,0,0.55)" : "rgba(0,0,0,0.12)");
-      bgCtx.fillStyle = vignette;
-      bgCtx.fillRect(0, 0, bgCanvas.width, bgCanvas.height);
-
-      const floor = bgCtx.createLinearGradient(0, bgCanvas.height * 0.72, 0, bgCanvas.height);
-      floor.addColorStop(0, "rgba(0,0,0,0)");
-      floor.addColorStop(1, theme === "dark" ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.04)");
-      bgCtx.fillStyle = floor;
-      bgCtx.fillRect(0, bgCanvas.height * 0.65, bgCanvas.width, bgCanvas.height * 0.35);
-    };
-
-    const drawComposite = (letterIndex: number) => {
-      drawSceneBackground();
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(accumulated, 0, 0);
-
-      if (letterIndex < totalLetters) {
-        drawLetterDepth(ctx, canvas, layouts[letterIndex], fitRef.current, 1, maskCanvas);
-      }
-
-      updateAndDrawParticles(particlesRef.current, ctx, 1 / 60, particleColor);
     };
 
     if (shouldReduceMotion) {
-      drawSceneBackground();
+      drawSceneBackgroundRef.current(bgCtx, bgCanvas);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       for (const letter of layouts) {
-        drawLetterDepth(ctx, canvas, letter, fitRef.current, 1);
+        drawLetterPaintRef.current(ctx, canvas, letter, fitRef.current);
       }
       phaseRef.current = "done";
       setShowCan(false);
@@ -550,12 +621,14 @@ export function UndergroundRadioSpray({
       }
 
       if (phaseRef.current === "shake") {
-        drawComposite(0);
+        drawCompositeFrameRef.current(0);
         if (elapsed >= shakeDuration) {
           phaseRef.current = "spray";
           setShaking(false);
           setSprayActive(true);
           letterIndexRef.current = 0;
+          letterProgressRef.current = 0;
+          lastStampIdxRef.current = -1;
           clearMask();
         }
       } else if (phaseRef.current === "spray") {
@@ -564,19 +637,22 @@ export function UndergroundRadioSpray({
         if (idx < totalLetters) {
           const letterStart = shakeDuration + idx * letterDuration;
           letterProgress = Math.min(1, Math.max(0, (elapsed - letterStart) / letterDuration));
+          letterProgressRef.current = letterProgress;
           stampAlongPath(layouts[idx], letterProgress);
-          drawComposite(idx);
+          drawCompositeFrameRef.current(idx, maskCanvas);
 
           if (letterProgress >= 1) {
             paintLetterToAccumulated(idx);
             clearMask();
+            lastStampIdxRef.current = -1;
+            letterProgressRef.current = 0;
             letterIndexRef.current = idx + 1;
           }
         } else {
           phaseRef.current = "done";
           setShowCan(false);
           setSprayActive(false);
-          drawComposite(totalLetters);
+          drawCompositeFrameRef.current(totalLetters);
           onCompleteRef.current?.();
           if (loop && loopTimeoutRef.current === null) {
             loopTimeoutRef.current = window.setTimeout(() => {
@@ -586,7 +662,7 @@ export function UndergroundRadioSpray({
           }
         }
       } else {
-        drawComposite(totalLetters);
+        drawCompositeFrameRef.current(totalLetters);
       }
 
       const progressValue = computeOverallProgress(
@@ -613,9 +689,7 @@ export function UndergroundRadioSpray({
       }
     };
 
-    drawSceneBackground();
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-
+    drawCompositeFrameRef.current(0);
     rafRef.current = requestAnimationFrame(tick);
     return () => {
       cancelAnimationFrame(rafRef.current);
@@ -629,14 +703,9 @@ export function UndergroundRadioSpray({
     autoPlay,
     shakeDuration,
     letterDuration,
-    bgColor,
-    particleColor,
-    theme,
     loop,
     restart,
     playKey,
-    drawLetterDepth,
-    paintColor,
     shouldReduceMotion,
     canX,
     canY,

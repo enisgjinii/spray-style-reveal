@@ -244,8 +244,64 @@ export interface Particle {
   vy: number;
   life: number;
   size: number;
+  alpha: number;
 }
 
+/** Single aerosol speckle. */
+export function drawSprayDot(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number,
+  alpha: number,
+  color: string,
+) {
+  const rgb = hexToRgb(color);
+  ctx.fillStyle = `rgba(${rgb.r},${rgb.g},${rgb.b},${alpha})`;
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/**
+ * Realistic spray stamp: many fine dots in a soft cloud + a tight core.
+ * `angle` points in the direction the can is moving (radians).
+ */
+export function sprayStamp(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number,
+  color: string,
+  angle = 0,
+  intensity = 1,
+) {
+  const rgb = hexToRgb(color);
+  const speckles = Math.floor(10 + intensity * 14);
+
+  for (let i = 0; i < speckles; i++) {
+    const t = Math.random();
+    const spread = radius * (0.25 + t * 0.95);
+    const a = angle + (Math.random() - 0.5) * 1.35;
+    const dist = Math.random() * spread;
+    const px = x + Math.cos(a) * dist * 0.55 + (Math.random() - 0.5) * radius * 0.35;
+    const py = y + Math.sin(a) * dist * 0.55 + (Math.random() - 0.5) * radius * 0.35;
+    const r = (Math.random() * 1.1 + 0.25) * Math.max(0.6, radius * 0.08);
+    const alpha = (Math.random() * 0.35 + 0.12) * intensity;
+    drawSprayDot(ctx, px, py, r, alpha, color);
+  }
+
+  const core = ctx.createRadialGradient(x, y, 0, x, y, radius * 0.45);
+  core.addColorStop(0, `rgba(${rgb.r},${rgb.g},${rgb.b},${0.55 * intensity})`);
+  core.addColorStop(0.45, `rgba(${rgb.r},${rgb.g},${rgb.b},${0.22 * intensity})`);
+  core.addColorStop(1, `rgba(${rgb.r},${rgb.g},${rgb.b},0)`);
+  ctx.fillStyle = core;
+  ctx.beginPath();
+  ctx.arc(x, y, radius * 0.45, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/** @deprecated use sprayStamp */
 export function drawSpraySplat(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -254,16 +310,33 @@ export function drawSpraySplat(
   alpha = 1,
   color = "#ffffff",
 ) {
-  const rgb = hexToRgb(color);
-  const g = ctx.createRadialGradient(x, y, 0, x, y, radius);
-  g.addColorStop(0, `rgba(${rgb.r},${rgb.g},${rgb.b},${alpha})`);
-  g.addColorStop(0.35, `rgba(${rgb.r},${rgb.g},${rgb.b},${alpha * 0.75})`);
-  g.addColorStop(0.7, `rgba(${rgb.r},${rgb.g},${rgb.b},${alpha * 0.25})`);
-  g.addColorStop(1, `rgba(${rgb.r},${rgb.g},${rgb.b},0)`);
-  ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.arc(x, y, radius, 0, Math.PI * 2);
-  ctx.fill();
+  sprayStamp(ctx, x, y, radius, color, 0, alpha);
+}
+
+export function spawnSprayParticles(
+  pool: Particle[],
+  x: number,
+  y: number,
+  angle: number,
+  scale: number,
+  color: string,
+  count: number,
+) {
+  void color;
+  for (let i = 0; i < count; i++) {
+    const spread = (Math.random() - 0.5) * 1.1;
+    const speed = (Math.random() * 2.4 + 0.8) * scale;
+    const dir = angle + spread;
+    pool.push({
+      x: x + (Math.random() - 0.5) * 6 * scale,
+      y: y + (Math.random() - 0.5) * 6 * scale,
+      vx: Math.cos(dir) * speed,
+      vy: Math.sin(dir) * speed + Math.random() * 0.6 * scale,
+      life: Math.random() * 0.35 + 0.15,
+      size: (Math.random() * 1.4 + 0.35) * scale,
+      alpha: Math.random() * 0.5 + 0.25,
+    });
+  }
 }
 
 export function updateAndDrawParticles(
@@ -273,32 +346,26 @@ export function updateAndDrawParticles(
   color: string,
 ) {
   const rgb = hexToRgb(color);
-  ctx.fillStyle = color;
+  const cap = 420;
+  if (particles.length > cap) particles.splice(0, particles.length - cap);
+
   for (let i = particles.length - 1; i >= 0; i--) {
     const p = particles[i];
-    p.x += p.vx * dt * 60;
-    p.y += p.vy * dt * 60;
+    p.x += p.vx * dt * 55;
+    p.y += p.vy * dt * 55;
+    p.vy += dt * 12 * p.size;
     p.life -= dt;
     if (p.life <= 0) {
       particles.splice(i, 1);
       continue;
     }
-    const alpha = Math.min(1, p.life * 2);
-    ctx.globalAlpha = alpha * 0.35;
-    ctx.shadowColor = `rgba(${rgb.r},${rgb.g},${rgb.b},${alpha})`;
-    ctx.shadowBlur = p.size * 3;
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, p.size * 2.2, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.globalAlpha = alpha;
-    ctx.shadowBlur = 0;
+    const a = Math.min(1, p.life * 3) * p.alpha;
+    ctx.fillStyle = `rgba(${rgb.r},${rgb.g},${rgb.b},${a})`;
     ctx.beginPath();
     ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.globalAlpha = 1;
-  ctx.shadowBlur = 0;
 }
 
 function hexToRgb(color: string) {
