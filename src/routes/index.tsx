@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { motion } from "framer-motion";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import UndergroundRadioSpray, {
   type SprayPhase,
   type SprayTheme,
@@ -50,6 +50,11 @@ function Index() {
     window.localStorage.setItem(THEME_STORAGE_KEY, theme);
   }, [isDark, theme]);
 
+  const handleProgress = useCallback((value: number, nextPhase: SprayPhase) => {
+    setProgress(value);
+    setPhase(nextPhase);
+  }, []);
+
   return (
     <div
       className={`fixed inset-0 bg-background text-foreground ${isDark ? "dark" : ""}`}
@@ -65,10 +70,7 @@ function Index() {
           theme={theme}
           loop={loop}
           className="absolute inset-0"
-          onProgress={(value, nextPhase) => {
-            setProgress(value);
-            setPhase(nextPhase);
-          }}
+          onProgress={handleProgress}
         />
 
         <SprayOptionsMenu

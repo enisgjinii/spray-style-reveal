@@ -19,7 +19,6 @@ import {
   updateAndDrawParticles,
   type LetterLayout,
   type Particle,
-  type Point,
   type PreparedLetter,
 } from "@/lib/svg-spray-utils";
 
@@ -142,15 +141,19 @@ export function UndergroundRadioSpray({
   const dprRef = useRef(1);
   const viewportRef = useRef({ w: 0, h: 0 });
   const canScaleRef = useRef(1);
+  const onProgressRef = useRef(onProgress);
+  const onCompleteRef = useRef(onComplete);
+  onProgressRef.current = onProgress;
+  onCompleteRef.current = onComplete;
 
   const [ready, setReady] = useState(false);
-  const [canPos, setCanPos] = useState<Point>({ x: 0, y: 0 });
+  const canX = useMotionValue(0);
+  const canY = useMotionValue(0);
   const [canSize, setCanSize] = useState(48);
   const [shaking, setShaking] = useState(false);
   const [showCan, setShowCan] = useState(true);
   const [sprayActive, setSprayActive] = useState(false);
   const [playKey, setPlayKey] = useState(0);
-  const [layoutKey, setLayoutKey] = useState(0);
 
   const tiltX = useMotionValue(0);
   const tiltY = useMotionValue(0);
@@ -294,19 +297,28 @@ export function UndergroundRadioSpray({
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     dprRef.current = dpr;
 
+    const nextW = Math.floor(cssW * dpr);
+    const nextH = Math.floor(cssH * dpr);
+
     for (const c of [bgCanvas, canvas]) {
-      c.width = Math.floor(cssW * dpr);
-      c.height = Math.floor(cssH * dpr);
+      if (c.width !== nextW || c.height !== nextH) {
+        c.width = nextW;
+        c.height = nextH;
+      }
       c.style.width = `${cssW}px`;
       c.style.height = `${cssH}px`;
     }
 
     if (!maskCanvasRef.current) maskCanvasRef.current = document.createElement("canvas");
     if (!accumulatedRef.current) accumulatedRef.current = document.createElement("canvas");
-    maskCanvasRef.current.width = canvas.width;
-    maskCanvasRef.current.height = canvas.height;
-    accumulatedRef.current.width = canvas.width;
-    accumulatedRef.current.height = canvas.height;
+    if (maskCanvasRef.current.width !== nextW || maskCanvasRef.current.height !== nextH) {
+      maskCanvasRef.current.width = nextW;
+      maskCanvasRef.current.height = nextH;
+    }
+    if (accumulatedRef.current.width !== nextW || accumulatedRef.current.height !== nextH) {
+      accumulatedRef.current.width = nextW;
+      accumulatedRef.current.height = nextH;
+    }
 
     const gap = getLetterGap(cssW);
     const { layouts, contentW, contentH } = pickLayout(
@@ -322,19 +334,30 @@ export function UndergroundRadioSpray({
     fitRef.current = computeFitTransform(contentW, contentH, canvas.width, canvas.height, padding);
 
     const scale = fitRef.current.scale * dpr;
-    canScaleRef.current = Math.max(28, Math.min(72, scale * 52));
-    setCanSize(canScaleRef.current);
+    const nextCanSize = Math.max(28, Math.min(72, scale * 52));
+    canScaleRef.current = nextCanSize;
+    if (Math.abs(nextCanSize - canSize) > 1) setCanSize(nextCanSize);
+
+    const fit = fitRef.current;
+    const cx = (fit.offsetX + (contentW * fit.scale) / 2) / dpr;
+    const cy = (fit.offsetY + (contentH * fit.scale) / 2) / dpr;
+    canX.set(cx);
+    canY.set(cy - nextCanSize * 0.85);
 
     const completed = letterIndexRef.current;
     repaintAccumulated(completed);
-    setLayoutKey((k) => k + 1);
-  }, [repaintAccumulated]);
+
+    const bgCtx = bgCanvas.getContext("2d");
+    if (bgCtx) {
+      bgCtx.fillStyle = bgColor;
+      bgCtx.fillRect(0, 0, bgCanvas.width, bgCanvas.height);
+    }
+  }, [repaintAccumulated, bgColor, canX, canY]);
 
   useEffect(() => {
     let cancelled = false;
 
     const load = async () => {
-      setReady(false);
       const prepared = await Promise.all(
         UNDERGROUND_RADIO_LETTERS.map(({ char, svg }) =>
           prepareLetter(char, svg, BASE_LETTER_HEIGHT, paintColor),
@@ -344,37 +367,19 @@ export function UndergroundRadioSpray({
 
       preparedRef.current = prepared;
       setReady(true);
-      resetAnimation();
-      requestAnimationFrame(() => applyResponsiveLayout());
     };
 
     load();
     return () => {
       cancelled = true;
     };
-  }, [paintColor, resetAnimation, playKey, applyResponsiveLayout]);
+  }, [paintColor]);
 
   useEffect(() => {
     if (!ready) return;
-
-    const container = containerRef.current;
-    if (!container) return;
-
+    resetAnimation();
     applyResponsiveLayout();
-
-    const ro = new ResizeObserver(() => applyResponsiveLayout());
-    ro.observe(container);
-
-    const onViewportChange = () => applyResponsiveLayout();
-    window.addEventListener("orientationchange", onViewportChange);
-    window.visualViewport?.addEventListener("resize", onViewportChange);
-
-    return () => {
-      ro.disconnect();
-      window.removeEventListener("orientationchange", onViewportChange);
-      window.visualViewport?.removeEventListener("resize", onViewportChange);
-    };
-  }, [ready, applyResponsiveLayout]);
+  }, [ready, playKey, resetAnimation, applyResponsiveLayout]);
 
   useEffect(() => {
     if (!ready || !autoPlay) return;
@@ -430,7 +435,8 @@ export function UndergroundRadioSpray({
 
       const nozzleIdx = Math.min(endIdx, pts.length - 1);
       const nozzle = toCanvasPoint(letter, pts[nozzleIdx], fit);
-      setCanPos({ x: nozzle.x / dpr, y: nozzle.y / dpr });
+      canX.set(nozzle.x / dpr);
+      canY.set(nozzle.y / dpr);
 
       const spawnCount = Math.floor(3 + progress * 8);
       for (let s = 0; s < spawnCount; s++) {
@@ -519,10 +525,13 @@ export function UndergroundRadioSpray({
       setShowCan(false);
       setShaking(false);
       setSprayActive(false);
-      onProgress?.(100, "done");
-      onComplete?.();
+      onProgressRef.current?.(100, "done");
+      onCompleteRef.current?.();
       return undefined;
     }
+
+    let lastUiEmit = 0;
+    let lastReportedPhase: Phase = "idle";
 
     const tick = (now: number) => {
       if (startTimeRef.current === null) startTimeRef.current = now;
@@ -536,7 +545,8 @@ export function UndergroundRadioSpray({
         const fit = fitRef.current;
         const cx = (fit.offsetX + (contentSizeRef.current.w * fit.scale) / 2) / dpr;
         const cy = (fit.offsetY + (contentSizeRef.current.h * fit.scale) / 2) / dpr;
-        setCanPos({ x: cx, y: cy - canScaleRef.current * 0.85 });
+        canX.set(cx);
+        canY.set(cy - canScaleRef.current * 0.85);
       }
 
       if (phaseRef.current === "shake") {
@@ -567,7 +577,7 @@ export function UndergroundRadioSpray({
           setShowCan(false);
           setSprayActive(false);
           drawComposite(totalLetters);
-          onComplete?.();
+          onCompleteRef.current?.();
           if (loop && loopTimeoutRef.current === null) {
             loopTimeoutRef.current = window.setTimeout(() => {
               loopTimeoutRef.current = null;
@@ -579,23 +589,32 @@ export function UndergroundRadioSpray({
         drawComposite(totalLetters);
       }
 
-      onProgress?.(
-        computeOverallProgress(
-          phaseRef.current,
-          elapsed,
-          shakeDuration,
-          letterIndexRef.current,
-          letterProgress,
-          totalLetters,
-        ),
+      const progressValue = computeOverallProgress(
         phaseRef.current,
+        elapsed,
+        shakeDuration,
+        letterIndexRef.current,
+        letterProgress,
+        totalLetters,
       );
+      if (
+        phaseRef.current !== lastReportedPhase ||
+        now - lastUiEmit > 120 ||
+        progressValue >= 100
+      ) {
+        onProgressRef.current?.(progressValue, phaseRef.current);
+        lastReportedPhase = phaseRef.current;
+        lastUiEmit = now;
+      }
 
       const shouldContinue = phaseRef.current !== "done" || particlesRef.current.length > 0;
       if (shouldContinue) {
         rafRef.current = requestAnimationFrame(tick);
       }
     };
+
+    drawSceneBackground();
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
 
     rafRef.current = requestAnimationFrame(tick);
     return () => {
@@ -614,15 +633,41 @@ export function UndergroundRadioSpray({
     particleColor,
     theme,
     loop,
-    onComplete,
     restart,
     playKey,
-    layoutKey,
     drawLetterDepth,
     paintColor,
-    onProgress,
     shouldReduceMotion,
+    canX,
+    canY,
   ]);
+
+  useEffect(() => {
+    if (!ready) return;
+
+    const container = containerRef.current;
+    if (!container) return;
+
+    let resizeTimer: number | undefined;
+    const scheduleLayout = () => {
+      window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => applyResponsiveLayout(), 80);
+    };
+
+    const ro = new ResizeObserver(scheduleLayout);
+    ro.observe(container);
+
+    const onViewportChange = scheduleLayout;
+    window.addEventListener("orientationchange", onViewportChange);
+    window.visualViewport?.addEventListener("resize", onViewportChange);
+
+    return () => {
+      window.clearTimeout(resizeTimer);
+      ro.disconnect();
+      window.removeEventListener("orientationchange", onViewportChange);
+      window.visualViewport?.removeEventListener("resize", onViewportChange);
+    };
+  }, [ready, applyResponsiveLayout]);
 
   const handlePointerMove = (e: PointerEvent<HTMLDivElement>) => {
     const rect = containerRef.current?.getBoundingClientRect();
@@ -675,9 +720,9 @@ export function UndergroundRadioSpray({
         {showCan && (
           <motion.div
             className="pointer-events-none absolute z-20 -translate-x-[30%] -translate-y-[60%]"
-            animate={{ left: canPos.x, top: canPos.y }}
-            transition={{ type: "spring", stiffness: 420, damping: 32, mass: 0.35 }}
             style={{
+              left: canX,
+              top: canY,
               filter: "drop-shadow(0 28px 32px rgba(0,0,0,0.5))",
             }}
           >
