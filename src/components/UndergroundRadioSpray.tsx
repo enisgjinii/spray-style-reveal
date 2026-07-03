@@ -1,3 +1,4 @@
+import gsap from "gsap";
 import {
   forwardRef,
   useCallback,
@@ -15,17 +16,17 @@ import {
   computeFitTransform,
   drawLetterProgressMask,
   drawWallSprayResidue,
-  easeSprayProgress,
+  getLetterSprayState,
   getResponsivePadding,
   pickLayout,
   prepareLetter,
   spawnSprayParticles,
-  toCanvasPoint,
   updateAndDrawParticles,
   type LetterLayout,
   type Particle,
   type PreparedLetter,
 } from "@/lib/svg-spray-utils";
+import { animateStageReveal, killGsapTween, spraySyncEase } from "@/lib/spray-gsap";
 
 export type SprayTheme = "dark" | "light";
 export type SprayPhase = "idle" | "shake" | "spray" | "done";
@@ -161,6 +162,8 @@ export const UndergroundRadioSpray = forwardRef<
   ref,
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const canWrapperRef = useRef<HTMLDivElement>(null);
   const bgCanvasRef = useRef<HTMLCanvasElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const maskCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -231,6 +234,12 @@ export const UndergroundRadioSpray = forwardRef<
   useEffect(() => {
     if (!particlesEnabled) particlesRef.current = [];
   }, [particlesEnabled]);
+
+  useEffect(() => {
+    if (!ready || !stageRef.current) return undefined;
+    const tween = animateStageReveal(stageRef.current);
+    return () => killGsapTween(tween);
+  }, [ready]);
 
   const bgColor = theme === "dark" ? "#000000" : "#ffffff";
   const paintColor = theme === "dark" ? "#ffffff" : "#000000";
@@ -693,43 +702,44 @@ export const UndergroundRadioSpray = forwardRef<
       maskCtx.clearRect(0, 0, maskCanvas.width, maskCanvas.height);
     };
 
-    const stampAlongPath = (letter: LetterLayout, progress: number) => {
+    const stampAlongPath = (letter: LetterLayout, linearProgress: number) => {
       const fit = fitRef.current;
-      const pts = letter.pathPoints;
+      const progress = spraySyncEase(linearProgress);
+      const spray = getLetterSprayState(letter, fit, progress);
 
       maskCtx.clearRect(0, 0, maskCanvas.width, maskCanvas.height);
       drawLetterProgressMask(maskCtx, letter, fit, progress, paintColorRef.current);
 
-      if (pts.length < 2) return;
+      canX.set(spray.nozzle.x / dpr);
+      canY.set(spray.nozzle.y / dpr);
 
-      const endIdx = Math.max(1, Math.floor(progress * (pts.length - 1)));
-      const nozzleIdx = Math.min(endIdx, pts.length - 1);
-      const nozzle = toCanvasPoint(letter, pts[nozzleIdx], fit);
-      const prev = pts[Math.max(0, nozzleIdx - 1)];
-      const nozzleAngle = Math.atan2(pts[nozzleIdx].y - prev.y, pts[nozzleIdx].x - prev.x);
-      canX.set(nozzle.x / dpr);
-      canY.set(nozzle.y / dpr);
+      if (canWrapperRef.current) {
+        const deg = (spray.angle * 180) / Math.PI - 18;
+        gsap.set(canWrapperRef.current, { rotation: deg });
+      }
 
-      const residueStart = lastStampIdxRef.current + 1;
-      if (nozzleIdx >= residueStart) {
-        drawWallSprayResidue(
-          residueCtx,
-          letter,
-          fit,
-          residueStart,
-          nozzleIdx,
-          paintColorRef.current,
-          themeRef.current,
-        );
-        lastStampIdxRef.current = nozzleIdx;
+      if (letter.pathPoints.length >= 2) {
+        const residueStart = lastStampIdxRef.current + 1;
+        if (spray.endIdx >= residueStart) {
+          drawWallSprayResidue(
+            residueCtx,
+            letter,
+            fit,
+            residueStart,
+            spray.endIdx,
+            paintColorRef.current,
+            themeRef.current,
+          );
+          lastStampIdxRef.current = spray.endIdx;
+        }
       }
 
       if (particlesEnabledRef.current) {
         spawnSprayParticles(
           particlesRef.current,
-          nozzle.x,
-          nozzle.y,
-          nozzleAngle,
+          spray.nozzle.x,
+          spray.nozzle.y,
+          spray.angle,
           fit.scale,
           paintColorRef.current,
           Math.floor(10 + progress * 14),
@@ -802,13 +812,13 @@ export const UndergroundRadioSpray = forwardRef<
 
         if (idx < totalLetters) {
           const letterStart = shakeDuration + idx * letterDuration;
-          letterProgress = Math.min(1, Math.max(0, (elapsed - letterStart) / letterDuration));
-          const easedProgress = easeSprayProgress(letterProgress);
-          letterProgressRef.current = easedProgress;
-          stampAlongPath(layouts[idx], easedProgress);
+          const linearProgress = Math.min(1, Math.max(0, (elapsed - letterStart) / letterDuration));
+          letterProgress = spraySyncEase(linearProgress);
+          letterProgressRef.current = letterProgress;
+          stampAlongPath(layouts[idx], linearProgress);
           drawCompositeFrameRef.current(idx, maskCanvas);
 
-          if (letterProgress >= 1) {
+          if (letterProgress >= 0.99) {
             paintLetterToAccumulated(idx);
             clearMask();
             lastStampIdxRef.current = -1;
@@ -938,6 +948,7 @@ export const UndergroundRadioSpray = forwardRef<
 
       {/* Logo + spray can only — 3D tilt on pointer move */}
       <motion.div
+        ref={stageRef}
         className="absolute inset-0"
         style={{
           rotateX: tiltEnabled ? stageRotateX : 0,
@@ -956,6 +967,7 @@ export const UndergroundRadioSpray = forwardRef<
 
         {showCanUi && showCan && (
           <motion.div
+            ref={canWrapperRef}
             className="pointer-events-none absolute z-20 -translate-x-[30%] -translate-y-[60%]"
             style={{
               left: canX,

@@ -1,5 +1,5 @@
-import { motion, useSpring } from "framer-motion";
-import { useEffect } from "react";
+import gsap from "gsap";
+import { useEffect, useRef } from "react";
 
 export interface SprayCanMotion3DProps {
   paintColor: string;
@@ -94,7 +94,7 @@ function CanSvg({ paintColor, size }: { paintColor: string; size: number }) {
   );
 }
 
-/** CSS 3D spray can with Framer Motion shake, tilt, and mist. */
+/** CSS 3D spray can — GSAP shake + mist synced with canvas spray. */
 export function SprayCanMotion3D({
   paintColor,
   theme,
@@ -102,139 +102,102 @@ export function SprayCanMotion3D({
   shaking,
   spraying,
 }: SprayCanMotion3DProps) {
-  const rotateX = useSpring(shaking ? 14 : spraying ? -10 : 6, { stiffness: 180, damping: 18 });
-  const rotateY = useSpring(spraying ? -34 : shaking ? 8 : -14, { stiffness: 160, damping: 16 });
-  const rotateZ = useSpring(spraying ? -7 : 0, { stiffness: 200, damping: 20 });
-
-  useEffect(() => {
-    rotateX.set(shaking ? 14 : spraying ? -10 : 6);
-    rotateY.set(spraying ? -34 : shaking ? 8 : -14);
-    rotateZ.set(spraying ? -7 : 0);
-  }, [shaking, spraying, rotateX, rotateY, rotateZ]);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const mistRef = useRef<HTMLSpanElement>(null);
+  const shakeTween = useRef<gsap.core.Tween | null>(null);
+  const mistTween = useRef<gsap.core.Tween | null>(null);
 
   const mistW = Math.max(100, size * 2.2);
   const mistH = Math.max(52, size * 1);
-  const mistColor = theme === "dark" ? "rgba(255,255,255,0.75)" : "rgba(0,0,0,0.5)";
+  const mistColor =
+    theme === "dark" ? "rgba(255,255,255,0.75)" : "rgba(0,0,0,0.5)";
+
+  useEffect(() => {
+    shakeTween.current?.kill();
+    if (shaking && rootRef.current) {
+      gsap.set(rootRef.current, { x: 0, y: 0, rotation: 0 });
+      shakeTween.current = gsap.to(rootRef.current, {
+        x: "+=5",
+        y: "+=2.5",
+        rotation: 4,
+        duration: 0.085,
+        repeat: -1,
+        yoyo: true,
+        ease: "sine.inOut",
+      });
+    }
+    return () => {
+      shakeTween.current?.kill();
+    };
+  }, [shaking]);
+
+  useEffect(() => {
+    mistTween.current?.kill();
+    if (spraying && mistRef.current) {
+      gsap.set(mistRef.current, { scale: 0.85, opacity: 0.55 });
+      mistTween.current = gsap.to(mistRef.current, {
+        scale: 1.1,
+        opacity: 0.95,
+        duration: 0.2,
+        repeat: -1,
+        yoyo: true,
+        ease: "sine.inOut",
+      });
+    }
+    return () => {
+      mistTween.current?.kill();
+    };
+  }, [spraying]);
 
   return (
-    <div style={{ perspective: 900, transformStyle: "preserve-3d" }}>
-      <motion.div
-        style={{
-          rotateX,
-          rotateY,
-          rotateZ,
-          transformStyle: "preserve-3d",
-        }}
-        animate={
-          shaking
-            ? {
-                x: [0, -6, 6, -5, 5, -3, 3, 0],
-                y: [0, 3, -3, 2, -2, 0],
-                rotateZ: [0, -3, 3, -2, 2, 0],
-              }
-            : { x: 0, y: 0, rotateZ: 0 }
-        }
-        transition={
-          shaking ? { duration: 0.09, repeat: Infinity, ease: "easeInOut" } : { duration: 0.25 }
-        }
-      >
-        <motion.div
+    <div ref={rootRef} style={{ perspective: 900, transformStyle: "preserve-3d" }}>
+      <div style={{ rotateX: spraying ? -10 : 6, rotateY: spraying ? -34 : -14, rotateZ: spraying ? -7 : 0, transformStyle: "preserve-3d" }}>
+        <div
           className="absolute left-1/2 rounded-full bg-black/50 blur-md"
           style={{
             width: size * 0.95,
             height: size * 0.24,
             bottom: -size * 0.08,
-            x: "-50%",
-            translateZ: -40,
-            transformStyle: "preserve-3d",
+            transform: "translateX(-50%) translateZ(-40px)",
           }}
-          animate={{ opacity: shaking ? 0.75 : spraying ? 0.55 : 0.45, scale: shaking ? 1.15 : 1 }}
         />
 
         {spraying && (
           <>
-            <motion.span
+            <span
+              data-spray-mist
+              ref={mistRef}
               className="pointer-events-none absolute rounded-full blur-3xl"
               style={{
                 left: size * 0.55,
                 top: size * 0.22,
                 width: mistW * 1.3,
                 height: mistH * 1.4,
-                translateZ: 20,
-                transformStyle: "preserve-3d",
+                transform: "translateZ(20px)",
                 background: `radial-gradient(ellipse, ${mistColor} 0%, transparent 70%)`,
               }}
-              initial={{ opacity: 0, scale: 0.5 }}
-              animate={{ opacity: [0.35, 0.7, 0.4], scale: [0.8, 1.15, 0.95] }}
-              transition={{ duration: 0.28, repeat: Infinity, ease: "easeInOut" }}
             />
-            <motion.span
+            <span
               className="pointer-events-none absolute rounded-full blur-2xl"
               style={{
                 left: size * 0.68,
                 top: size * 0.3,
                 width: mistW,
                 height: mistH,
-                translateZ: 35,
-                transformStyle: "preserve-3d",
+                transform: "translateZ(35px)",
                 background:
                   theme === "dark"
-                    ? `radial-gradient(ellipse, rgba(255,255,255,0.9) 0%, rgba(255,255,255,0.2) 42%, transparent 75%)`
-                    : `radial-gradient(ellipse, rgba(0,0,0,0.55) 0%, rgba(0,0,0,0.12) 42%, transparent 75%)`,
+                    ? "radial-gradient(ellipse, rgba(255,255,255,0.9) 0%, rgba(255,255,255,0.2) 42%, transparent 75%)"
+                    : "radial-gradient(ellipse, rgba(0,0,0,0.55) 0%, rgba(0,0,0,0.12) 42%, transparent 75%)",
               }}
-              initial={{ opacity: 0, scale: 0.6 }}
-              animate={{ opacity: [0.55, 1, 0.65], scale: [0.9, 1.1, 0.92] }}
-              transition={{ duration: 0.22, repeat: Infinity, ease: "easeInOut", delay: 0.05 }}
             />
-            {[0, 1, 2, 3, 4].map((i) => (
-              <motion.span
-                key={i}
-                className="pointer-events-none absolute rounded-full"
-                style={{
-                  left: size * (0.72 + i * 0.04),
-                  top: size * (0.26 + (i % 2) * 0.04),
-                  width: 3 + (i % 3),
-                  height: 3 + (i % 3),
-                  background: paintColor,
-                  translateZ: 40 + i * 4,
-                  transformStyle: "preserve-3d",
-                  boxShadow: `0 0 6px ${paintColor}`,
-                }}
-                initial={{ opacity: 0, x: 0, y: 0 }}
-                animate={{
-                  opacity: [0, 0.9, 0],
-                  x: [0, 18 + i * 6],
-                  y: [0, -4 + (i % 3) * 3],
-                }}
-                transition={{
-                  duration: 0.45 + i * 0.06,
-                  repeat: Infinity,
-                  ease: "easeOut",
-                  delay: i * 0.07,
-                }}
-              />
-            ))}
           </>
         )}
 
-        <motion.div style={{ translateZ: 0, transformStyle: "preserve-3d" }}>
+        <div style={{ transform: "translateZ(0)" }}>
           <CanSvg paintColor={paintColor} size={size} />
-        </motion.div>
-
-        <motion.div
-          className="pointer-events-none absolute rounded-full"
-          style={{
-            left: size * 0.16,
-            top: size * 0.52,
-            width: size * 0.14,
-            height: size * 0.58,
-            translateZ: 18,
-            transformStyle: "preserve-3d",
-            background: "linear-gradient(180deg, rgba(255,255,255,0.45), transparent)",
-            opacity: 0.55,
-          }}
-        />
-      </motion.div>
+        </div>
+      </div>
     </div>
   );
 }

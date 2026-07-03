@@ -316,10 +316,41 @@ export function drawSpraySplat(
   sprayStamp(ctx, x, y, radius, color, 0, alpha);
 }
 
-/** Smooth ease-out for spray progress — fast start, soft landing. */
+/** Single shared progress for mask, nozzle, mist, and residue (0–1). */
+export function getLetterSprayState(
+  letter: LetterLayout,
+  fit: ReturnType<typeof computeFitTransform>,
+  progress: number,
+) {
+  const t = Math.min(1, Math.max(0, progress));
+  const pts = letter.pathPoints;
+
+  if (pts.length < 2) {
+    const lx = fit.offsetX + letter.x * fit.scale;
+    const ly = fit.offsetY + letter.y * fit.scale;
+    const lw = letter.width * fit.scale;
+    const lh = letter.height * fit.scale;
+    return {
+      progress: t,
+      endIdx: 0,
+      nozzle: { x: lx + lw * 0.5, y: ly + lh * 0.5 },
+      angle: 0,
+    };
+  }
+
+  const endIdx = Math.max(1, Math.floor(t * (pts.length - 1)));
+  const nozzleIdx = Math.min(endIdx, pts.length - 1);
+  const nozzle = toCanvasPoint(letter, pts[nozzleIdx], fit);
+  const prev = pts[Math.max(0, nozzleIdx - 1)];
+  const angle = Math.atan2(pts[nozzleIdx].y - prev.y, pts[nozzleIdx].x - prev.x);
+
+  return { progress: t, endIdx, nozzle, angle };
+}
+
+/** @deprecated use linear progress via getLetterSprayState */
 export function easeSprayProgress(t: number): number {
   const c = Math.min(1, Math.max(0, t));
-  return 1 - (1 - c) ** 2.4;
+  return c;
 }
 
 function seededUnit(seed: number): number {
@@ -569,7 +600,8 @@ export function drawLetterProgressMask(
   paintColor: string,
 ) {
   const pts = letter.pathPoints;
-  const clamped = easeSprayProgress(progress);
+  const clamped = Math.min(1, Math.max(0, progress));
+  const { endIdx } = getLetterSprayState(letter, fit, clamped);
 
   if (pts.length < 2) {
     const lx = fit.offsetX + letter.x * fit.scale;
@@ -584,7 +616,6 @@ export function drawLetterProgressMask(
     return;
   }
 
-  const endIdx = Math.max(1, Math.floor(clamped * (pts.length - 1)));
   const strokeW = Math.max(36, 54 * fit.scale);
   const travelled = pts.slice(0, endIdx + 1).map((p) => toCanvasPoint(letter, p, fit));
 
@@ -604,8 +635,19 @@ export function drawLetterProgressMask(
   maskCtx.beginPath();
   maskCtx.arc(head.x, head.y, strokeW * 1.2, 0, Math.PI * 2);
   maskCtx.fill();
-
   maskCtx.restore();
+
+  if (clamped > 0.8) {
+    const lx = fit.offsetX + letter.x * fit.scale;
+    const ly = fit.offsetY + letter.y * fit.scale;
+    const lw = letter.width * fit.scale;
+    const lh = letter.height * fit.scale;
+    maskCtx.save();
+    maskCtx.globalAlpha = Math.min(1, (clamped - 0.8) / 0.2);
+    maskCtx.fillStyle = "#ffffff";
+    maskCtx.fillRect(lx, ly, lw, lh);
+    maskCtx.restore();
+  }
 
   const splatR = Math.max(10, 18 * fit.scale);
   const startIdx = Math.max(0, endIdx - 14);
