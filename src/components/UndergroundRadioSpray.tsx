@@ -54,8 +54,8 @@ export interface UndergroundRadioSprayHandle {
 
 const SHAKE_MS_DEFAULT = 900;
 const LETTER_MS_DEFAULT = 1400;
-/** High-res letter raster — viewport fit handles final scale. */
-const BASE_LETTER_HEIGHT = 360;
+/** Oversampled source raster so completed letters stay crisp on large/retina canvases. */
+const BASE_LETTER_HEIGHT = 960;
 const UNDERGROUND_BREAK = 11;
 
 type Phase = SprayPhase;
@@ -74,6 +74,11 @@ function computeOverallProgress(
   const base = 10;
   const span = 90;
   return base + ((letterIndex + letterProgress) / Math.max(1, totalLetters)) * span;
+}
+
+function setHighQualitySmoothing(ctx: CanvasRenderingContext2D) {
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
 }
 
 function AmbientSurface({ theme }: { theme: SprayTheme }) {
@@ -296,6 +301,7 @@ export const UndergroundRadioSpray = forwardRef<
       glyph.width = Math.max(1, Math.ceil(lw));
       glyph.height = Math.max(1, Math.ceil(lh));
       const gctx = glyph.getContext("2d")!;
+      setHighQualitySmoothing(gctx);
       gctx.drawImage(letter.image, 0, 0, lw, lh);
       gctx.globalCompositeOperation = "source-in";
       gctx.fillStyle = paintColor;
@@ -305,6 +311,7 @@ export const UndergroundRadioSpray = forwardRef<
       layer.width = canvas.width;
       layer.height = canvas.height;
       const lctx = layer.getContext("2d")!;
+      setHighQualitySmoothing(lctx);
 
       lctx.shadowColor = shadowColor;
       lctx.shadowBlur = 14 * fit.scale;
@@ -327,6 +334,7 @@ export const UndergroundRadioSpray = forwardRef<
         lctx.drawImage(mask, 0, 0);
       }
 
+      setHighQualitySmoothing(targetCtx);
       targetCtx.drawImage(layer, 0, 0);
     },
     [shadowColor, highlightColor, paintColor],
