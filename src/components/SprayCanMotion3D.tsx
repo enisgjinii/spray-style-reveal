@@ -47,18 +47,18 @@ function CanSvg({ paintColor, size }: { paintColor: string; size: number }) {
           <stop offset="1" stopColor={paintColor} stopOpacity="0.5" />
         </linearGradient>
         <radialGradient id={`cap-${id}`} cx="0.5" cy="0.5" r="0.5">
-          <stop stopColor="#b4b4be" />
+          <stop stopColor="#d4d4dc" />
           <stop offset="1" stopColor="#2a2a32" />
         </radialGradient>
         <filter id={`glow-${id}`} x="-50%" y="-50%" width="200%" height="200%">
-          <feGaussianBlur stdDeviation="2" result="blur" />
+          <feGaussianBlur stdDeviation="2.5" result="blur" />
           <feMerge>
             <feMergeNode in="blur" />
             <feMergeNode in="SourceGraphic" />
           </feMerge>
         </filter>
       </defs>
-      <ellipse cx="29" cy="110" rx="18" ry="5.5" fill="#000" opacity="0.45" />
+      <ellipse cx="29" cy="110" rx="18" ry="5.5" fill="#000" opacity="0.5" />
       <path
         d="M11 38 C11 31 47 31 47 38 V100 C47 108 11 108 11 100 V38Z"
         fill={`url(#body-${id})`}
@@ -70,11 +70,11 @@ function CanSvg({ paintColor, size }: { paintColor: string; size: number }) {
       />
       <ellipse cx="29" cy="38" rx="17.5" ry="6.5" fill="#7a7a86" />
       <ellipse cx="29" cy="100" rx="17.5" ry="7.5" fill="#111114" />
-      <path d="M17 43 C22 46 36 46 41 43" stroke="#fff" strokeOpacity="0.22" strokeWidth="2" />
+      <path d="M17 43 C22 46 36 46 41 43" stroke="#fff" strokeOpacity="0.28" strokeWidth="2" />
       <path
         d="M19 56 V86"
         stroke="#fff"
-        strokeOpacity="0.28"
+        strokeOpacity="0.35"
         strokeWidth="2.5"
         strokeLinecap="round"
       />
@@ -88,7 +88,8 @@ function CanSvg({ paintColor, size }: { paintColor: string; size: number }) {
         filter={`url(#glow-${id})`}
       />
       <ellipse cx="52" cy="17" rx="4.8" ry="3" fill="#1e1e24" />
-      <circle cx="52" cy="17" r="1.4" fill={paintColor} />
+      <circle cx="52" cy="17" r="2" fill={paintColor} opacity="0.95" />
+      <circle cx="52" cy="17" r="4.5" fill={paintColor} opacity="0.2" />
     </svg>
   );
 }
@@ -101,18 +102,19 @@ export function SprayCanMotion3D({
   shaking,
   spraying,
 }: SprayCanMotion3DProps) {
-  const rotateX = useSpring(shaking ? 14 : spraying ? -8 : 6, { stiffness: 180, damping: 18 });
-  const rotateY = useSpring(spraying ? -32 : shaking ? 6 : -14, { stiffness: 160, damping: 16 });
-  const rotateZ = useSpring(spraying ? -6 : 0, { stiffness: 200, damping: 20 });
+  const rotateX = useSpring(shaking ? 14 : spraying ? -10 : 6, { stiffness: 180, damping: 18 });
+  const rotateY = useSpring(spraying ? -34 : shaking ? 8 : -14, { stiffness: 160, damping: 16 });
+  const rotateZ = useSpring(spraying ? -7 : 0, { stiffness: 200, damping: 20 });
 
   useEffect(() => {
-    rotateX.set(shaking ? 14 : spraying ? -8 : 6);
-    rotateY.set(spraying ? -32 : shaking ? 6 : -14);
-    rotateZ.set(spraying ? -6 : 0);
+    rotateX.set(shaking ? 14 : spraying ? -10 : 6);
+    rotateY.set(spraying ? -34 : shaking ? 8 : -14);
+    rotateZ.set(spraying ? -7 : 0);
   }, [shaking, spraying, rotateX, rotateY, rotateZ]);
 
-  const mistW = Math.max(80, size * 1.8);
-  const mistH = Math.max(44, size * 0.8);
+  const mistW = Math.max(100, size * 2.2);
+  const mistH = Math.max(52, size * 1);
+  const mistColor = theme === "dark" ? "rgba(255,255,255,0.75)" : "rgba(0,0,0,0.5)";
 
   return (
     <div style={{ perspective: 900, transformStyle: "preserve-3d" }}>
@@ -126,68 +128,110 @@ export function SprayCanMotion3D({
         animate={
           shaking
             ? {
-                x: [0, -5, 5, -4, 4, 0],
-                y: [0, 2, -2, 1, -1, 0],
+                x: [0, -6, 6, -5, 5, -3, 3, 0],
+                y: [0, 3, -3, 2, -2, 0],
+                rotateZ: [0, -3, 3, -2, 2, 0],
               }
-            : { x: 0, y: 0 }
+            : { x: 0, y: 0, rotateZ: 0 }
         }
         transition={
-          shaking ? { duration: 0.11, repeat: Infinity, ease: "easeInOut" } : { duration: 0.2 }
+          shaking ? { duration: 0.09, repeat: Infinity, ease: "easeInOut" } : { duration: 0.25 }
         }
       >
-        {/* Ground shadow */}
         <motion.div
           className="absolute left-1/2 rounded-full bg-black/50 blur-md"
           style={{
-            width: size * 0.9,
-            height: size * 0.22,
+            width: size * 0.95,
+            height: size * 0.24,
             bottom: -size * 0.08,
             x: "-50%",
             translateZ: -40,
             transformStyle: "preserve-3d",
           }}
-          animate={{ opacity: shaking ? 0.7 : 0.45, scale: shaking ? 1.1 : 1 }}
+          animate={{ opacity: shaking ? 0.75 : spraying ? 0.55 : 0.45, scale: shaking ? 1.15 : 1 }}
         />
 
-        {/* Spray mist cone */}
         {spraying && (
-          <motion.span
-            className="pointer-events-none absolute rounded-full blur-2xl"
-            style={{
-              left: size * 0.62,
-              top: size * 0.28,
-              width: mistW,
-              height: mistH,
-              translateZ: 30,
-              transformStyle: "preserve-3d",
-              background:
-                theme === "dark"
-                  ? "radial-gradient(ellipse, rgba(255,255,255,0.65) 0%, rgba(255,255,255,0.12) 38%, transparent 72%)"
-                  : "radial-gradient(ellipse, rgba(0,0,0,0.45) 0%, rgba(0,0,0,0.08) 38%, transparent 72%)",
-            }}
-            initial={{ opacity: 0, scale: 0.6 }}
-            animate={{ opacity: [0.5, 0.9, 0.6], scale: [0.85, 1.05, 0.9] }}
-            transition={{ duration: 0.35, repeat: Infinity, ease: "easeInOut" }}
-          />
+          <>
+            <motion.span
+              className="pointer-events-none absolute rounded-full blur-3xl"
+              style={{
+                left: size * 0.55,
+                top: size * 0.22,
+                width: mistW * 1.3,
+                height: mistH * 1.4,
+                translateZ: 20,
+                transformStyle: "preserve-3d",
+                background: `radial-gradient(ellipse, ${mistColor} 0%, transparent 70%)`,
+              }}
+              initial={{ opacity: 0, scale: 0.5 }}
+              animate={{ opacity: [0.35, 0.7, 0.4], scale: [0.8, 1.15, 0.95] }}
+              transition={{ duration: 0.28, repeat: Infinity, ease: "easeInOut" }}
+            />
+            <motion.span
+              className="pointer-events-none absolute rounded-full blur-2xl"
+              style={{
+                left: size * 0.68,
+                top: size * 0.3,
+                width: mistW,
+                height: mistH,
+                translateZ: 35,
+                transformStyle: "preserve-3d",
+                background:
+                  theme === "dark"
+                    ? `radial-gradient(ellipse, rgba(255,255,255,0.9) 0%, rgba(255,255,255,0.2) 42%, transparent 75%)`
+                    : `radial-gradient(ellipse, rgba(0,0,0,0.55) 0%, rgba(0,0,0,0.12) 42%, transparent 75%)`,
+              }}
+              initial={{ opacity: 0, scale: 0.6 }}
+              animate={{ opacity: [0.55, 1, 0.65], scale: [0.9, 1.1, 0.92] }}
+              transition={{ duration: 0.22, repeat: Infinity, ease: "easeInOut", delay: 0.05 }}
+            />
+            {[0, 1, 2, 3, 4].map((i) => (
+              <motion.span
+                key={i}
+                className="pointer-events-none absolute rounded-full"
+                style={{
+                  left: size * (0.72 + i * 0.04),
+                  top: size * (0.26 + (i % 2) * 0.04),
+                  width: 3 + (i % 3),
+                  height: 3 + (i % 3),
+                  background: paintColor,
+                  translateZ: 40 + i * 4,
+                  transformStyle: "preserve-3d",
+                  boxShadow: `0 0 6px ${paintColor}`,
+                }}
+                initial={{ opacity: 0, x: 0, y: 0 }}
+                animate={{
+                  opacity: [0, 0.9, 0],
+                  x: [0, 18 + i * 6],
+                  y: [0, -4 + (i % 3) * 3],
+                }}
+                transition={{
+                  duration: 0.45 + i * 0.06,
+                  repeat: Infinity,
+                  ease: "easeOut",
+                  delay: i * 0.07,
+                }}
+              />
+            ))}
+          </>
         )}
 
-        {/* Can body layers */}
         <motion.div style={{ translateZ: 0, transformStyle: "preserve-3d" }}>
           <CanSvg paintColor={paintColor} size={size} />
         </motion.div>
 
-        {/* Specular highlight plate */}
         <motion.div
           className="pointer-events-none absolute rounded-full"
           style={{
-            left: size * 0.18,
-            top: size * 0.55,
-            width: size * 0.12,
-            height: size * 0.55,
+            left: size * 0.16,
+            top: size * 0.52,
+            width: size * 0.14,
+            height: size * 0.58,
             translateZ: 18,
             transformStyle: "preserve-3d",
-            background: "linear-gradient(180deg, rgba(255,255,255,0.35), transparent)",
-            opacity: 0.5,
+            background: "linear-gradient(180deg, rgba(255,255,255,0.45), transparent)",
+            opacity: 0.55,
           }}
         />
       </motion.div>

@@ -1,11 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { motion } from "framer-motion";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import UndergroundRadioSpray, {
   type SprayPhase,
   type SprayTheme,
+  type UndergroundRadioSprayHandle,
 } from "@/components/UndergroundRadioSpray";
 import { SprayOptionsMenu } from "@/components/SprayOptionsMenu";
+import { clampSpeed, loadSprayPreferences, saveSprayPreferences } from "@/lib/spray-preferences";
 
 const THEME_STORAGE_KEY = "undergroundradio-spray-theme";
 
@@ -31,11 +32,19 @@ export const Route = createFileRoute("/")({
 });
 
 function Index() {
+  const sprayRef = useRef<UndergroundRadioSprayHandle>(null);
+  const initialPrefs = loadSprayPreferences();
+
   const [theme, setTheme] = useState<SprayTheme>(() => {
     if (typeof window === "undefined") return "dark";
     return getStoredTheme() ?? "dark";
   });
-  const [loop, setLoop] = useState(false);
+  const [loop, setLoop] = useState(initialPrefs.loop);
+  const [paused, setPaused] = useState(false);
+  const [speed, setSpeed] = useState(initialPrefs.speed);
+  const [tiltEnabled, setTiltEnabled] = useState(initialPrefs.tiltEnabled);
+  const [showCan, setShowCan] = useState(initialPrefs.showCan);
+  const [particlesEnabled, setParticlesEnabled] = useState(initialPrefs.particlesEnabled);
   const [playKey, setPlayKey] = useState(0);
   const [progress, setProgress] = useState(0);
   const [phase, setPhase] = useState<SprayPhase>("idle");
@@ -48,6 +57,16 @@ function Index() {
     document.documentElement.style.colorScheme = theme;
   }, [isDark, theme]);
 
+  useEffect(() => {
+    saveSprayPreferences({
+      loop,
+      speed,
+      tiltEnabled,
+      showCan,
+      particlesEnabled,
+    });
+  }, [loop, speed, tiltEnabled, showCan, particlesEnabled]);
+
   const handleThemeToggle = useCallback(() => {
     setTheme((current) => {
       const next = current === "dark" ? "light" : "dark";
@@ -58,10 +77,66 @@ function Index() {
     });
   }, []);
 
+  const handleReplay = useCallback(() => {
+    setPaused(false);
+    setPlayKey((k) => k + 1);
+  }, []);
+
   const handleProgress = useCallback((value: number, nextPhase: SprayPhase) => {
     setProgress(value);
     setPhase(nextPhase);
+    if (nextPhase === "done") setPaused(false);
   }, []);
+
+  const handlePauseToggle = useCallback(() => {
+    setPaused((p) => !p);
+  }, []);
+
+  const handleSkipToEnd = useCallback(() => {
+    sprayRef.current?.skipToEnd();
+    setPaused(false);
+  }, []);
+
+  const handleExportPng = useCallback(() => {
+    sprayRef.current?.exportPng();
+  }, []);
+
+  const handleSpeedChange = useCallback((value: number) => {
+    setSpeed(clampSpeed(value));
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || (e.target as HTMLElement)?.isContentEditable) {
+        return;
+      }
+
+      switch (e.key.toLowerCase()) {
+        case " ":
+          e.preventDefault();
+          handleReplay();
+          break;
+        case "p":
+          if (phase === "shake" || phase === "spray") handlePauseToggle();
+          break;
+        case "s":
+          handleSkipToEnd();
+          break;
+        case "t":
+          handleThemeToggle();
+          break;
+        case "d":
+          handleExportPng();
+          break;
+        default:
+          break;
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleReplay, handlePauseToggle, handleSkipToEnd, handleThemeToggle, handleExportPng, phase]);
 
   return (
     <div
@@ -74,9 +149,15 @@ function Index() {
     >
       <main className="relative h-full min-h-0 w-full">
         <UndergroundRadioSpray
+          ref={sprayRef}
           key={playKey}
           theme={theme}
           loop={loop}
+          paused={paused}
+          speed={speed}
+          tiltEnabled={tiltEnabled}
+          showCanUi={showCan}
+          particlesEnabled={particlesEnabled}
           className="absolute inset-0"
           onProgress={handleProgress}
         />
@@ -84,21 +165,24 @@ function Index() {
         <SprayOptionsMenu
           theme={theme}
           loop={loop}
+          paused={paused}
+          speed={speed}
+          tiltEnabled={tiltEnabled}
+          showCan={showCan}
+          particlesEnabled={particlesEnabled}
           progress={progress}
           phase={phase}
           onThemeToggle={handleThemeToggle}
-          onReplay={() => setPlayKey((k) => k + 1)}
+          onReplay={handleReplay}
+          onPauseToggle={handlePauseToggle}
+          onSkipToEnd={handleSkipToEnd}
+          onExportPng={handleExportPng}
           onLoopChange={setLoop}
+          onSpeedChange={handleSpeedChange}
+          onTiltChange={setTiltEnabled}
+          onShowCanChange={setShowCan}
+          onParticlesChange={setParticlesEnabled}
         />
-
-        <motion.div
-          className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-center pt-4 sm:pt-6"
-          style={{ paddingTop: "max(1rem, env(safe-area-inset-top))" }}
-          initial={{ opacity: 0, y: -12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.15, duration: 0.5 }}
-        >
-        </motion.div>
       </main>
     </div>
   );

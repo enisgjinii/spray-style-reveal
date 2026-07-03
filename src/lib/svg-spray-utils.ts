@@ -313,6 +313,100 @@ export function drawSpraySplat(
   sprayStamp(ctx, x, y, radius, color, 0, alpha);
 }
 
+/** Smooth ease-out for spray progress — fast start, soft landing. */
+export function easeSprayProgress(t: number): number {
+  const c = Math.min(1, Math.max(0, t));
+  return 1 - (1 - c) ** 2.4;
+}
+
+/**
+ * Paint a reveal mask for the current letter: thick path stroke + bloom at the
+ * spray head so the letter visibly grows along the graffiti path each frame.
+ */
+export function drawLetterProgressMask(
+  maskCtx: CanvasRenderingContext2D,
+  letter: LetterLayout,
+  fit: ReturnType<typeof computeFitTransform>,
+  progress: number,
+  paintColor: string,
+) {
+  const pts = letter.pathPoints;
+  const clamped = easeSprayProgress(progress);
+
+  if (pts.length < 2) {
+    const lx = fit.offsetX + letter.x * fit.scale;
+    const ly = fit.offsetY + letter.y * fit.scale;
+    const lw = letter.width * fit.scale;
+    const lh = letter.height * fit.scale;
+    maskCtx.save();
+    maskCtx.globalAlpha = clamped;
+    maskCtx.fillStyle = "#ffffff";
+    maskCtx.fillRect(lx, ly, lw, lh);
+    maskCtx.restore();
+    return;
+  }
+
+  const endIdx = Math.max(1, Math.floor(clamped * (pts.length - 1)));
+  const strokeW = Math.max(36, 54 * fit.scale);
+
+  maskCtx.save();
+  maskCtx.lineCap = "round";
+  maskCtx.lineJoin = "round";
+
+  maskCtx.strokeStyle = "#ffffff";
+  maskCtx.lineWidth = strokeW * 1.65;
+  maskCtx.globalAlpha = 0.28;
+  maskCtx.beginPath();
+  const first = toCanvasPoint(letter, pts[0], fit);
+  maskCtx.moveTo(first.x, first.y);
+  for (let i = 1; i <= endIdx; i++) {
+    const p = toCanvasPoint(letter, pts[i], fit);
+    maskCtx.lineTo(p.x, p.y);
+  }
+  maskCtx.stroke();
+
+  maskCtx.lineWidth = strokeW;
+  maskCtx.globalAlpha = 0.98;
+  maskCtx.beginPath();
+  maskCtx.moveTo(first.x, first.y);
+  for (let i = 1; i <= endIdx; i++) {
+    const p = toCanvasPoint(letter, pts[i], fit);
+    maskCtx.lineTo(p.x, p.y);
+  }
+  maskCtx.stroke();
+
+  const head = toCanvasPoint(letter, pts[endIdx], fit);
+  const bloom = maskCtx.createRadialGradient(head.x, head.y, 0, head.x, head.y, strokeW * 1.2);
+  bloom.addColorStop(0, "rgba(255,255,255,1)");
+  bloom.addColorStop(0.4, "rgba(255,255,255,0.65)");
+  bloom.addColorStop(0.75, "rgba(255,255,255,0.2)");
+  bloom.addColorStop(1, "rgba(255,255,255,0)");
+  maskCtx.fillStyle = bloom;
+  maskCtx.beginPath();
+  maskCtx.arc(head.x, head.y, strokeW * 1.2, 0, Math.PI * 2);
+  maskCtx.fill();
+
+  if (clamped > 0.55) {
+    const lx = fit.offsetX + letter.x * fit.scale;
+    const ly = fit.offsetY + letter.y * fit.scale;
+    const lw = letter.width * fit.scale;
+    const lh = letter.height * fit.scale;
+    maskCtx.globalAlpha = Math.min(1, (clamped - 0.55) / 0.45);
+    maskCtx.fillStyle = "#ffffff";
+    maskCtx.fillRect(lx, ly, lw, lh);
+  }
+  maskCtx.restore();
+
+  const splatR = Math.max(10, 18 * fit.scale);
+  const startIdx = Math.max(0, endIdx - 14);
+  for (let i = startIdx; i <= endIdx; i++) {
+    const canvasPt = toCanvasPoint(letter, pts[i], fit);
+    const prev = pts[Math.max(0, i - 1)];
+    const angle = Math.atan2(pts[i].y - prev.y, pts[i].x - prev.x);
+    sprayStamp(maskCtx, canvasPt.x, canvasPt.y, splatR, paintColor, angle, 0.72);
+  }
+}
+
 export function spawnSprayParticles(
   pool: Particle[],
   x: number,
@@ -322,19 +416,18 @@ export function spawnSprayParticles(
   color: string,
   count: number,
 ) {
-  void color;
   for (let i = 0; i < count; i++) {
-    const spread = (Math.random() - 0.5) * 1.1;
-    const speed = (Math.random() * 2.4 + 0.8) * scale;
+    const spread = (Math.random() - 0.5) * 1.35;
+    const speed = (Math.random() * 3.2 + 1.1) * scale;
     const dir = angle + spread;
     pool.push({
-      x: x + (Math.random() - 0.5) * 6 * scale,
-      y: y + (Math.random() - 0.5) * 6 * scale,
+      x: x + (Math.random() - 0.5) * 10 * scale,
+      y: y + (Math.random() - 0.5) * 10 * scale,
       vx: Math.cos(dir) * speed,
-      vy: Math.sin(dir) * speed + Math.random() * 0.6 * scale,
-      life: Math.random() * 0.35 + 0.15,
-      size: (Math.random() * 1.4 + 0.35) * scale,
-      alpha: Math.random() * 0.5 + 0.25,
+      vy: Math.sin(dir) * speed + Math.random() * 0.8 * scale,
+      life: Math.random() * 0.5 + 0.2,
+      size: (Math.random() * 2.2 + 0.5) * scale,
+      alpha: Math.random() * 0.55 + 0.3,
     });
   }
 }
@@ -344,27 +437,41 @@ export function updateAndDrawParticles(
   ctx: CanvasRenderingContext2D,
   dt: number,
   color: string,
+  theme: "dark" | "light" = "dark",
 ) {
   const rgb = hexToRgb(color);
-  const cap = 420;
+  const cap = 520;
   if (particles.length > cap) particles.splice(0, particles.length - cap);
 
+  ctx.save();
   for (let i = particles.length - 1; i >= 0; i--) {
     const p = particles[i];
-    p.x += p.vx * dt * 55;
-    p.y += p.vy * dt * 55;
-    p.vy += dt * 12 * p.size;
+    p.x += p.vx * dt * 58;
+    p.y += p.vy * dt * 58;
+    p.vy += dt * 14 * p.size;
+    p.vx *= 1 - dt * 0.8;
     p.life -= dt;
     if (p.life <= 0) {
       particles.splice(i, 1);
       continue;
     }
-    const a = Math.min(1, p.life * 3) * p.alpha;
-    ctx.fillStyle = `rgba(${rgb.r},${rgb.g},${rgb.b},${a})`;
+    const a = Math.min(1, p.life * 2.8) * p.alpha;
+    const glowR = p.size * (theme === "dark" ? 4.2 : 3.2);
+    const glow = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, glowR);
+    glow.addColorStop(0, `rgba(${rgb.r},${rgb.g},${rgb.b},${a * 0.45})`);
+    glow.addColorStop(0.45, `rgba(${rgb.r},${rgb.g},${rgb.b},${a * 0.12})`);
+    glow.addColorStop(1, `rgba(${rgb.r},${rgb.g},${rgb.b},0)`);
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, glowR, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = `rgba(${rgb.r},${rgb.g},${rgb.b},${Math.min(1, a * 1.15)})`;
     ctx.beginPath();
     ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
     ctx.fill();
   }
+  ctx.restore();
   ctx.globalAlpha = 1;
 }
 

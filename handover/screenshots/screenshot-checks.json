@@ -1,0 +1,104 @@
+[
+  {
+    "file": "/Users/enisgjini/Desktop/spray-style-reveal/handover/screenshots/desktop-dark-spraying.png",
+    "canvasStats": [
+      {
+        "width": 1440,
+        "height": 900,
+        "alpha": 3600,
+        "samples": 3600
+      },
+      {
+        "width": 1440,
+        "height": 900,
+        "alpha": 49,
+        "samples": 3600
+      }
+    ]
+  },
+  {
+    "file": "/Users/enisgjini/Desktop/spray-style-reveal/handover/screenshots/desktop-dark-complete.png",
+    "canvasStats": [
+      {
+        "width": 1440,
+        "height": 900,
+        "alpha": 3600,
+        "samples": 3600
+      },
+      {
+        "width": 1440,
+        "height": 900,
+        "alpha": 243,
+        "samples": 3600
+      }
+    ]
+  },
+  {
+    "file": "/Users/enisgjini/Desktop/spray-style-reveal/handover/screenshots/mobile-dark-spraying.png",
+    "canvasStats": [
+      {
+        "width": 390,
+        "height": 844,
+        "alpha": 3965,
+        "samples": 3965
+      },
+      {
+        "width": 390,
+        "height": 844,
+        "alpha": 30,
+        "samples": 3965
+      }
+    ]
+  },
+  {
+    "file": "/Users/enisgjini/Desktop/spray-style-reveal/handover/screenshots/mobile-dark-complete.png",
+    "canvasStats": [
+      {
+        "width": 390,
+        "height": 844,
+        "alpha": 3965,
+        "samples": 3965
+      },
+      {
+        "width": 390,
+        "height": 844,
+        "alpha": 154,
+        "samples": 3965
+      }
+    ]
+  },
+  {
+    "file": "/Users/enisgjini/Desktop/spray-style-reveal/handover/screenshots/desktop-options-open.png",
+    "canvasStats": [
+      {
+        "width": 1440,
+        "height": 900,
+        "alpha": 3600,
+        "samples": 3600
+      },
+      {
+        "width": 1440,
+        "height": 900,
+        "alpha": 35,
+        "samples": 3600
+      }
+    ]
+  },
+  {
+    "file": "/Users/enisgjini/Desktop/spray-style-reveal/handover/screenshots/desktop-light-complete.png",
+    "canvasStats": [
+      {
+        "width": 1440,
+        "height": 900,
+        "alpha": 3600,
+        "samples": 3600
+      },
+      {
+        "width": 1440,
+        "height": 900,
+        "alpha": 227,
+        "samples": 3600
+      }
+    ]
+  }
+]

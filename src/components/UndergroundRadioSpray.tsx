@@ -1,6 +1,8 @@
 import {
+  forwardRef,
   useCallback,
   useEffect,
+  useImperativeHandle,
   useRef,
   useState,
   type CSSProperties,
@@ -11,11 +13,12 @@ import { UNDERGROUND_RADIO_LETTERS } from "@/data/underground-radio-letters";
 import { SprayCanMotion3D } from "@/components/SprayCanMotion3D";
 import {
   computeFitTransform,
+  drawLetterProgressMask,
+  easeSprayProgress,
   getResponsivePadding,
   pickLayout,
   prepareLetter,
   spawnSprayParticles,
-  sprayStamp,
   toCanvasPoint,
   updateAndDrawParticles,
   type LetterLayout,
@@ -32,10 +35,20 @@ export interface UndergroundRadioSprayProps {
   letterDuration?: number;
   autoPlay?: boolean;
   loop?: boolean;
+  paused?: boolean;
+  speed?: number;
+  tiltEnabled?: boolean;
+  showCanUi?: boolean;
+  particlesEnabled?: boolean;
   className?: string;
   style?: CSSProperties;
   onComplete?: () => void;
   onProgress?: (progress: number, phase: SprayPhase) => void;
+}
+
+export interface UndergroundRadioSprayHandle {
+  skipToEnd: () => void;
+  exportPng: () => void;
 }
 
 const SHAKE_MS_DEFAULT = 900;
@@ -64,39 +77,46 @@ function computeOverallProgress(
 
 function AmbientSurface({ theme }: { theme: SprayTheme }) {
   const isDark = theme === "dark";
+  const accent = isDark ? "255,255,255" : "0,0,0";
   return (
-    <div
-      className="pointer-events-none absolute inset-0"
-      aria-hidden
-      style={{
-        background: isDark
-          ? [
-              "linear-gradient(120deg, rgba(255,255,255,0.055), transparent 34%)",
-              "linear-gradient(245deg, rgba(255,255,255,0.045), transparent 40%)",
-              "linear-gradient(180deg, transparent 55%, rgba(255,255,255,0.025))",
-            ].join(",")
-          : [
-              "linear-gradient(120deg, rgba(0,0,0,0.035), transparent 34%)",
-              "linear-gradient(245deg, rgba(0,0,0,0.028), transparent 40%)",
-              "linear-gradient(180deg, transparent 58%, rgba(0,0,0,0.035))",
-            ].join(","),
-      }}
-    >
+    <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
       <motion.div
-        className="absolute inset-x-0 top-0 h-px"
+        className="absolute -left-[20%] top-[18%] h-[55%] w-[55%] rounded-full blur-3xl"
         style={{
-          background: isDark ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.1)",
+          background: `radial-gradient(circle, rgba(${accent},0.09) 0%, transparent 68%)`,
         }}
-        animate={{ opacity: [0.35, 0.75, 0.35] }}
-        transition={{ duration: 5, repeat: Infinity, ease: "easeInOut" }}
+        animate={{ x: [0, 28, 0], y: [0, -18, 0], opacity: [0.55, 0.9, 0.55] }}
+        transition={{ duration: 11, repeat: Infinity, ease: "easeInOut" }}
       />
       <motion.div
-        className="absolute inset-x-0 bottom-0 h-px"
+        className="absolute -right-[15%] bottom-[12%] h-[48%] w-[48%] rounded-full blur-3xl"
         style={{
-          background: isDark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.08)",
+          background: `radial-gradient(circle, rgba(${accent},0.06) 0%, transparent 70%)`,
         }}
-        animate={{ opacity: [0.25, 0.55, 0.25] }}
-        transition={{ duration: 6, repeat: Infinity, ease: "easeInOut" }}
+        animate={{ x: [0, -22, 0], y: [0, 14, 0], opacity: [0.4, 0.75, 0.4] }}
+        transition={{ duration: 13, repeat: Infinity, ease: "easeInOut", delay: 1.2 }}
+      />
+      <div
+        className="absolute inset-0"
+        style={{
+          background: isDark
+            ? [
+                "linear-gradient(125deg, rgba(255,255,255,0.07), transparent 38%)",
+                "linear-gradient(245deg, rgba(255,255,255,0.05), transparent 42%)",
+                "linear-gradient(180deg, transparent 52%, rgba(255,255,255,0.04))",
+              ].join(",")
+            : [
+                "linear-gradient(125deg, rgba(0,0,0,0.04), transparent 38%)",
+                "linear-gradient(245deg, rgba(0,0,0,0.03), transparent 42%)",
+                "linear-gradient(180deg, transparent 55%, rgba(0,0,0,0.04))",
+              ].join(","),
+        }}
+      />
+      <motion.div
+        className="absolute inset-x-0 top-0 h-px"
+        style={{ background: isDark ? "rgba(255,255,255,0.14)" : "rgba(0,0,0,0.1)" }}
+        animate={{ opacity: [0.35, 0.8, 0.35] }}
+        transition={{ duration: 5, repeat: Infinity, ease: "easeInOut" }}
       />
     </div>
   );
@@ -112,17 +132,28 @@ function getLetterGap(viewportWidth: number) {
  * Mobile-first spray-paint reveal of the undergroundradio logo.
  * Responsive: wraps to two lines on narrow screens, rescales on resize/rotate.
  */
-export function UndergroundRadioSpray({
-  theme = "dark",
-  shakeDuration = SHAKE_MS_DEFAULT,
-  letterDuration = LETTER_MS_DEFAULT,
-  autoPlay = true,
-  loop = false,
-  className = "",
-  style,
-  onComplete,
-  onProgress,
-}: UndergroundRadioSprayProps) {
+export const UndergroundRadioSpray = forwardRef<
+  UndergroundRadioSprayHandle,
+  UndergroundRadioSprayProps
+>(function UndergroundRadioSpray(
+  {
+    theme = "dark",
+    shakeDuration = SHAKE_MS_DEFAULT,
+    letterDuration = LETTER_MS_DEFAULT,
+    autoPlay = true,
+    loop = false,
+    paused = false,
+    speed = 1,
+    tiltEnabled = true,
+    showCanUi = true,
+    particlesEnabled = true,
+    className = "",
+    style,
+    onComplete,
+    onProgress,
+  },
+  ref,
+) {
   const containerRef = useRef<HTMLDivElement>(null);
   const bgCanvasRef = useRef<HTMLCanvasElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -149,6 +180,19 @@ export function UndergroundRadioSpray({
   onProgressRef.current = onProgress;
   onCompleteRef.current = onComplete;
 
+  const pauseAnchorRef = useRef<number | null>(null);
+  const pauseOffsetRef = useRef(0);
+  const pausedRef = useRef(paused);
+  const speedRef = useRef(speed);
+  const tiltEnabledRef = useRef(tiltEnabled);
+  const particlesEnabledRef = useRef(particlesEnabled);
+  const loopRef = useRef(loop);
+  pausedRef.current = paused;
+  speedRef.current = speed;
+  tiltEnabledRef.current = tiltEnabled;
+  particlesEnabledRef.current = particlesEnabled;
+  loopRef.current = loop;
+
   const [ready, setReady] = useState(false);
   const canX = useMotionValue(0);
   const canY = useMotionValue(0);
@@ -157,9 +201,6 @@ export function UndergroundRadioSpray({
   const [showCan, setShowCan] = useState(true);
   const [sprayActive, setSprayActive] = useState(false);
   const [playKey, setPlayKey] = useState(0);
-
-  const readyRef = useRef(false);
-  readyRef.current = ready;
 
   const tiltX = useMotionValue(0);
   const tiltY = useMotionValue(0);
@@ -173,10 +214,29 @@ export function UndergroundRadioSpray({
   });
   const shouldReduceMotion = useReducedMotion();
 
+  useEffect(() => {
+    if (!tiltEnabled) {
+      tiltX.set(0);
+      tiltY.set(0);
+    }
+  }, [tiltEnabled, tiltX, tiltY]);
+
+  useEffect(() => {
+    if (!particlesEnabled) particlesRef.current = [];
+  }, [particlesEnabled]);
+
   const bgColor = theme === "dark" ? "#000000" : "#ffffff";
   const paintColor = theme === "dark" ? "#ffffff" : "#000000";
   const particleColor = paintColor;
   const shadowColor = theme === "dark" ? "rgba(0,0,0,0.55)" : "rgba(0,0,0,0.2)";
+  const highlightColor = theme === "dark" ? "rgba(255,255,255,0.18)" : "rgba(255,255,255,0.12)";
+
+  const paintColorRef = useRef(paintColor);
+  const themeRef = useRef(theme);
+  const particleColorRef = useRef(particleColor);
+  paintColorRef.current = paintColor;
+  themeRef.current = theme;
+  particleColorRef.current = particleColor;
 
   const resetAnimation = useCallback(() => {
     if (loopTimeoutRef.current !== null) {
@@ -184,6 +244,8 @@ export function UndergroundRadioSpray({
       loopTimeoutRef.current = null;
     }
     startTimeRef.current = null;
+    pauseAnchorRef.current = null;
+    pauseOffsetRef.current = 0;
     phaseRef.current = "idle";
     letterIndexRef.current = 0;
     letterProgressRef.current = 0;
@@ -223,19 +285,34 @@ export function UndergroundRadioSpray({
       const lw = letter.width * fit.scale;
       const lh = letter.height * fit.scale;
 
+      const glyph = document.createElement("canvas");
+      glyph.width = Math.max(1, Math.ceil(lw));
+      glyph.height = Math.max(1, Math.ceil(lh));
+      const gctx = glyph.getContext("2d")!;
+      gctx.drawImage(letter.image, 0, 0, lw, lh);
+      gctx.globalCompositeOperation = "source-in";
+      gctx.fillStyle = paintColor;
+      gctx.fillRect(0, 0, lw, lh);
+
       const layer = document.createElement("canvas");
       layer.width = canvas.width;
       layer.height = canvas.height;
       const lctx = layer.getContext("2d")!;
 
       lctx.shadowColor = shadowColor;
-      lctx.shadowBlur = 10 * fit.scale;
-      lctx.shadowOffsetY = 4 * fit.scale;
-      lctx.drawImage(letter.image, lx, ly, lw, lh);
+      lctx.shadowBlur = 14 * fit.scale;
+      lctx.shadowOffsetY = 5 * fit.scale;
+      lctx.drawImage(glyph, lx, ly, lw, lh);
 
       lctx.shadowBlur = 0;
+      lctx.shadowOffsetY = 0;
+      lctx.drawImage(glyph, lx, ly, lw, lh);
+
       lctx.globalCompositeOperation = "source-atop";
-      lctx.fillStyle = theme === "dark" ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.05)";
+      const shine = lctx.createLinearGradient(lx, ly, lx + lw * 0.4, ly + lh * 0.35);
+      shine.addColorStop(0, highlightColor);
+      shine.addColorStop(1, "rgba(255,255,255,0)");
+      lctx.fillStyle = shine;
       lctx.fillRect(lx, ly, lw, lh);
 
       if (mask) {
@@ -245,7 +322,7 @@ export function UndergroundRadioSpray({
 
       targetCtx.drawImage(layer, 0, 0);
     },
-    [shadowColor, theme],
+    [shadowColor, highlightColor, paintColor],
   );
 
   const drawSceneBackground = useCallback(
@@ -253,29 +330,33 @@ export function UndergroundRadioSpray({
       bgCtx.fillStyle = bgColor;
       bgCtx.fillRect(0, 0, bgCanvas.width, bgCanvas.height);
 
-      const glow = bgCtx.createRadialGradient(
-        bgCanvas.width * 0.46,
-        bgCanvas.height * 0.42,
+      const cx = bgCanvas.width * 0.5;
+      const cy = bgCanvas.height * 0.44;
+      const spot = bgCtx.createRadialGradient(
+        cx,
+        cy,
         0,
-        bgCanvas.width * 0.5,
-        bgCanvas.height * 0.45,
-        Math.max(bgCanvas.width, bgCanvas.height) * 0.72,
+        cx,
+        cy,
+        Math.max(bgCanvas.width, bgCanvas.height) * 0.55,
       );
       if (theme === "dark") {
-        glow.addColorStop(0, "rgba(255,255,255,0.08)");
-        glow.addColorStop(0.5, "rgba(255,255,255,0.02)");
-        glow.addColorStop(1, "rgba(0,0,0,0.58)");
+        spot.addColorStop(0, "rgba(255,255,255,0.14)");
+        spot.addColorStop(0.35, "rgba(255,255,255,0.05)");
+        spot.addColorStop(0.7, "rgba(255,255,255,0.01)");
+        spot.addColorStop(1, "rgba(0,0,0,0.5)");
       } else {
-        glow.addColorStop(0, "rgba(0,0,0,0.035)");
-        glow.addColorStop(0.6, "rgba(0,0,0,0.01)");
-        glow.addColorStop(1, "rgba(0,0,0,0.08)");
+        spot.addColorStop(0, "rgba(255,255,255,0.9)");
+        spot.addColorStop(0.4, "rgba(250,250,250,0.6)");
+        spot.addColorStop(0.75, "rgba(240,240,240,0.2)");
+        spot.addColorStop(1, "rgba(220,220,220,0.35)");
       }
-      bgCtx.fillStyle = glow;
+      bgCtx.fillStyle = spot;
       bgCtx.fillRect(0, 0, bgCanvas.width, bgCanvas.height);
 
       bgCtx.globalAlpha = theme === "dark" ? 0.08 : 0.045;
       bgCtx.fillStyle = theme === "dark" ? "#ffffff" : "#000000";
-      const grain = Math.min(260, Math.floor((bgCanvas.width * bgCanvas.height) / 8000));
+      const grain = Math.min(320, Math.floor((bgCanvas.width * bgCanvas.height) / 6500));
       for (let i = 0; i < grain; i++) {
         bgCtx.fillRect((i * 137.5) % bgCanvas.width, (i * 79.3) % bgCanvas.height, 1, 1);
       }
@@ -284,21 +365,21 @@ export function UndergroundRadioSpray({
       const vignette = bgCtx.createRadialGradient(
         bgCanvas.width * 0.5,
         bgCanvas.height * 0.48,
-        Math.min(bgCanvas.width, bgCanvas.height) * 0.2,
+        Math.min(bgCanvas.width, bgCanvas.height) * 0.18,
         bgCanvas.width * 0.5,
         bgCanvas.height * 0.5,
-        Math.max(bgCanvas.width, bgCanvas.height) * 0.85,
+        Math.max(bgCanvas.width, bgCanvas.height) * 0.88,
       );
       vignette.addColorStop(0, "rgba(0,0,0,0)");
-      vignette.addColorStop(1, theme === "dark" ? "rgba(0,0,0,0.55)" : "rgba(0,0,0,0.12)");
+      vignette.addColorStop(1, theme === "dark" ? "rgba(0,0,0,0.62)" : "rgba(0,0,0,0.14)");
       bgCtx.fillStyle = vignette;
       bgCtx.fillRect(0, 0, bgCanvas.width, bgCanvas.height);
 
-      const floor = bgCtx.createLinearGradient(0, bgCanvas.height * 0.72, 0, bgCanvas.height);
+      const floor = bgCtx.createLinearGradient(0, bgCanvas.height * 0.7, 0, bgCanvas.height);
       floor.addColorStop(0, "rgba(0,0,0,0)");
-      floor.addColorStop(1, theme === "dark" ? "rgba(255,255,255,0.03)" : "rgba(0,0,0,0.04)");
+      floor.addColorStop(1, theme === "dark" ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.06)");
       bgCtx.fillStyle = floor;
-      bgCtx.fillRect(0, bgCanvas.height * 0.65, bgCanvas.width, bgCanvas.height * 0.35);
+      bgCtx.fillRect(0, bgCanvas.height * 0.62, bgCanvas.width, bgCanvas.height * 0.38);
     },
     [bgColor, theme],
   );
@@ -321,13 +402,22 @@ export function UndergroundRadioSpray({
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(accumulated, 0, 0);
 
-      if (letterIndex < layouts.length) {
-        drawLetterPaint(ctx, canvas, layouts[letterIndex], fit, maskCanvas ?? undefined);
+      if (letterIndex < layouts.length && maskCanvas) {
+        const letter = layouts[letterIndex];
+        drawLetterPaint(ctx, canvas, letter, fit, maskCanvas);
       }
 
-      updateAndDrawParticles(particlesRef.current, ctx, 1 / 60, particleColor);
+      if (particlesEnabledRef.current) {
+        updateAndDrawParticles(
+          particlesRef.current,
+          ctx,
+          1 / 60,
+          particleColorRef.current,
+          themeRef.current,
+        );
+      }
     },
-    [drawLetterPaint, drawSceneBackground, particleColor],
+    [drawLetterPaint, drawSceneBackground],
   );
 
   const repaintAccumulated = useCallback(
@@ -357,37 +447,24 @@ export function UndergroundRadioSpray({
 
     if (phaseRef.current === "spray" && completed < layouts.length && maskCanvas) {
       const maskCtx = maskCanvas.getContext("2d");
-      maskCtx?.clearRect(0, 0, maskCanvas.width, maskCanvas.height);
-      lastStampIdxRef.current = -1;
-
-      const letter = layouts[completed];
-      const progress = letterProgressRef.current;
-      if (progress > 0 && letter.pathPoints.length >= 2) {
-        const fit = fitRef.current;
-        const pts = letter.pathPoints;
-        const endIdx = Math.max(1, Math.floor(progress * (pts.length - 1)));
-        const splatR = Math.max(5, 9 * fit.scale);
-
-        for (let i = 0; i <= endIdx; i++) {
-          const canvasPt = toCanvasPoint(letter, pts[i], fit);
-          const prev = pts[Math.max(0, i - 1)];
-          const angle = Math.atan2(pts[i].y - prev.y, pts[i].x - prev.x);
-          sprayStamp(maskCtx!, canvasPt.x, canvasPt.y, splatR, paintColor, angle, 0.9);
-        }
-        lastStampIdxRef.current = endIdx;
+      if (maskCtx) {
+        maskCtx.clearRect(0, 0, maskCanvas.width, maskCanvas.height);
+        drawLetterProgressMask(
+          maskCtx,
+          layouts[completed],
+          fitRef.current,
+          letterProgressRef.current,
+          paintColorRef.current,
+        );
       }
     }
 
     drawCompositeFrame(completed, maskCanvas);
-  }, [drawCompositeFrame, paintColor, repaintAccumulated]);
+  }, [drawCompositeFrame, repaintAccumulated]);
 
-  const paintColorRef = useRef(paintColor);
-  const particleColorRef = useRef(particleColor);
   const drawCompositeFrameRef = useRef(drawCompositeFrame);
   const drawLetterPaintRef = useRef(drawLetterPaint);
   const drawSceneBackgroundRef = useRef(drawSceneBackground);
-  paintColorRef.current = paintColor;
-  particleColorRef.current = particleColor;
   drawCompositeFrameRef.current = drawCompositeFrame;
   drawLetterPaintRef.current = drawLetterPaint;
   drawSceneBackgroundRef.current = drawSceneBackground;
@@ -423,6 +500,8 @@ export function UndergroundRadioSpray({
     if (maskCanvasRef.current.width !== nextW || maskCanvasRef.current.height !== nextH) {
       maskCanvasRef.current.width = nextW;
       maskCanvasRef.current.height = nextH;
+      lastStampIdxRef.current = -1;
+      letterProgressRef.current = 0;
     }
     if (accumulatedRef.current.width !== nextW || accumulatedRef.current.height !== nextH) {
       accumulatedRef.current.width = nextW;
@@ -460,7 +539,67 @@ export function UndergroundRadioSpray({
     if (bgCtx) {
       drawSceneBackground(bgCtx, bgCanvas);
     }
-  }, [repaintAccumulated, drawSceneBackground, canX, canY]);
+  }, [repaintAccumulated, drawSceneBackground, canX, canY, canSize]);
+
+  const finishAllLetters = useCallback(() => {
+    if (!ready || phaseRef.current === "done") return;
+
+    const layouts = layoutsRef.current;
+    const canvas = canvasRef.current;
+    const accumulated = accumulatedRef.current;
+    const maskCanvas = maskCanvasRef.current;
+    if (!canvas || !accumulated || layouts.length === 0) return;
+
+    const start = letterIndexRef.current;
+    for (let i = start; i < layouts.length; i++) {
+      const accCtx = accumulated.getContext("2d");
+      if (accCtx) drawLetterPaintRef.current(accCtx, canvas, layouts[i], fitRef.current);
+    }
+
+    letterIndexRef.current = layouts.length;
+    letterProgressRef.current = 1;
+    phaseRef.current = "done";
+    particlesRef.current = [];
+    if (maskCanvas) {
+      maskCanvas.getContext("2d")?.clearRect(0, 0, maskCanvas.width, maskCanvas.height);
+    }
+    setShowCan(false);
+    setShaking(false);
+    setSprayActive(false);
+    drawCompositeFrameRef.current(layouts.length, null);
+    onProgressRef.current?.(100, "done");
+    onCompleteRef.current?.();
+  }, [ready]);
+
+  const exportPng = useCallback(() => {
+    const bgCanvas = bgCanvasRef.current;
+    const canvas = canvasRef.current;
+    if (!bgCanvas || !canvas) return;
+
+    const out = document.createElement("canvas");
+    out.width = bgCanvas.width;
+    out.height = bgCanvas.height;
+    const ctx = out.getContext("2d");
+    if (!ctx) return;
+
+    ctx.drawImage(bgCanvas, 0, 0);
+    ctx.drawImage(canvas, 0, 0);
+
+    const link = document.createElement("a");
+    link.download = `undergroundradio-${theme}-${Date.now()}.png`;
+    link.href = out.toDataURL("image/png");
+    link.click();
+  }, [theme]);
+
+  useImperativeHandle(ref, () => ({ skipToEnd: finishAllLetters, exportPng }), [
+    finishAllLetters,
+    exportPng,
+  ]);
+
+  const applyResponsiveLayoutRef = useRef(applyResponsiveLayout);
+  const refreshThemeVisualsRef = useRef(refreshThemeVisuals);
+  applyResponsiveLayoutRef.current = applyResponsiveLayout;
+  refreshThemeVisualsRef.current = refreshThemeVisuals;
 
   useEffect(() => {
     let cancelled = false;
@@ -468,40 +607,32 @@ export function UndergroundRadioSpray({
     const load = async () => {
       const prepared = await Promise.all(
         UNDERGROUND_RADIO_LETTERS.map(({ char, svg }) =>
-          prepareLetter(char, svg, BASE_LETTER_HEIGHT, paintColor),
+          prepareLetter(char, svg, BASE_LETTER_HEIGHT, "#ffffff"),
         ),
       );
       if (cancelled) return;
 
       preparedRef.current = prepared;
-      if (readyRef.current) {
-        applyResponsiveLayout();
-        refreshThemeVisuals();
-      } else {
-        setReady(true);
-      }
+      setReady(true);
     };
 
     load();
     return () => {
       cancelled = true;
     };
-  }, [paintColor, applyResponsiveLayout, refreshThemeVisuals]);
+  }, []);
 
   useEffect(() => {
     if (!ready) return;
-    const bgCanvas = bgCanvasRef.current;
-    const bgCtx = bgCanvas?.getContext("2d");
-    if (bgCanvas && bgCtx) {
-      drawSceneBackground(bgCtx, bgCanvas);
-    }
-  }, [theme, ready, drawSceneBackground]);
+    applyResponsiveLayoutRef.current();
+    refreshThemeVisualsRef.current();
+  }, [theme, paintColor, ready]);
 
   useEffect(() => {
     if (!ready) return;
     resetAnimation();
-    applyResponsiveLayout();
-  }, [ready, playKey, resetAnimation, applyResponsiveLayout]);
+    applyResponsiveLayoutRef.current();
+  }, [ready, playKey, resetAnimation]);
 
   useEffect(() => {
     if (!ready || !autoPlay) return;
@@ -535,55 +666,31 @@ export function UndergroundRadioSpray({
     const stampAlongPath = (letter: LetterLayout, progress: number) => {
       const fit = fitRef.current;
       const pts = letter.pathPoints;
+
+      maskCtx.clearRect(0, 0, maskCanvas.width, maskCanvas.height);
+      drawLetterProgressMask(maskCtx, letter, fit, progress, paintColorRef.current);
+
       if (pts.length < 2) return;
 
       const endIdx = Math.max(1, Math.floor(progress * (pts.length - 1)));
-      const startIdx = Math.max(0, lastStampIdxRef.current + 1);
-      const splatR = Math.max(5, 9 * fit.scale);
-
-      for (let i = startIdx; i <= endIdx; i++) {
-        const canvasPt = toCanvasPoint(letter, pts[i], fit);
-        const prev = pts[Math.max(0, i - 1)];
-        const angle = Math.atan2(pts[i].y - prev.y, pts[i].x - prev.x);
-
-        sprayStamp(maskCtx, canvasPt.x, canvasPt.y, splatR, paintColorRef.current, angle, 0.9);
-
-        if (i % 2 === 0) {
-          const jitter = splatR * 0.55;
-          const ox = ((i * 17) % 11) - 5;
-          const oy = ((i * 23) % 11) - 5;
-          sprayStamp(
-            maskCtx,
-            canvasPt.x + (ox / 5) * jitter,
-            canvasPt.y + (oy / 5) * jitter,
-            splatR * 0.65,
-            paintColorRef.current,
-            angle,
-            0.35,
-          );
-        }
-      }
-      lastStampIdxRef.current = endIdx;
-
       const nozzleIdx = Math.min(endIdx, pts.length - 1);
       const nozzle = toCanvasPoint(letter, pts[nozzleIdx], fit);
       const prev = pts[Math.max(0, nozzleIdx - 1)];
-      const nozzleAngle = Math.atan2(
-        pts[nozzleIdx].y - prev.y,
-        pts[nozzleIdx].x - prev.x,
-      );
+      const nozzleAngle = Math.atan2(pts[nozzleIdx].y - prev.y, pts[nozzleIdx].x - prev.x);
       canX.set(nozzle.x / dpr);
       canY.set(nozzle.y / dpr);
 
-      spawnSprayParticles(
-        particlesRef.current,
-        nozzle.x,
-        nozzle.y,
-        nozzleAngle,
-        fit.scale,
-        paintColorRef.current,
-        Math.floor(5 + progress * 6),
-      );
+      if (particlesEnabledRef.current) {
+        spawnSprayParticles(
+          particlesRef.current,
+          nozzle.x,
+          nozzle.y,
+          nozzleAngle,
+          fit.scale,
+          paintColorRef.current,
+          Math.floor(10 + progress * 14),
+        );
+      }
     };
 
     if (shouldReduceMotion) {
@@ -606,7 +713,22 @@ export function UndergroundRadioSpray({
 
     const tick = (now: number) => {
       if (startTimeRef.current === null) startTimeRef.current = now;
-      const elapsed = now - startTimeRef.current;
+
+      if (pausedRef.current) {
+        if (pauseAnchorRef.current === null) pauseAnchorRef.current = now;
+        const holdIdx = Math.min(letterIndexRef.current, layouts.length);
+        const mask = phaseRef.current === "spray" ? maskCanvas : null;
+        drawCompositeFrameRef.current(holdIdx, mask);
+        rafRef.current = requestAnimationFrame(tick);
+        return;
+      }
+
+      if (pauseAnchorRef.current !== null) {
+        pauseOffsetRef.current += now - pauseAnchorRef.current;
+        pauseAnchorRef.current = null;
+      }
+
+      const elapsed = (now - startTimeRef.current - pauseOffsetRef.current) * speedRef.current;
 
       let letterProgress = 0;
 
@@ -621,7 +743,7 @@ export function UndergroundRadioSpray({
       }
 
       if (phaseRef.current === "shake") {
-        drawCompositeFrameRef.current(0);
+        drawCompositeFrameRef.current(0, null);
         if (elapsed >= shakeDuration) {
           phaseRef.current = "spray";
           setShaking(false);
@@ -637,8 +759,9 @@ export function UndergroundRadioSpray({
         if (idx < totalLetters) {
           const letterStart = shakeDuration + idx * letterDuration;
           letterProgress = Math.min(1, Math.max(0, (elapsed - letterStart) / letterDuration));
-          letterProgressRef.current = letterProgress;
-          stampAlongPath(layouts[idx], letterProgress);
+          const easedProgress = easeSprayProgress(letterProgress);
+          letterProgressRef.current = easedProgress;
+          stampAlongPath(layouts[idx], easedProgress);
           drawCompositeFrameRef.current(idx, maskCanvas);
 
           if (letterProgress >= 1) {
@@ -652,9 +775,9 @@ export function UndergroundRadioSpray({
           phaseRef.current = "done";
           setShowCan(false);
           setSprayActive(false);
-          drawCompositeFrameRef.current(totalLetters);
+          drawCompositeFrameRef.current(totalLetters, null);
           onCompleteRef.current?.();
-          if (loop && loopTimeoutRef.current === null) {
+          if (loopRef.current && loopTimeoutRef.current === null) {
             loopTimeoutRef.current = window.setTimeout(() => {
               loopTimeoutRef.current = null;
               restart();
@@ -662,7 +785,7 @@ export function UndergroundRadioSpray({
           }
         }
       } else {
-        drawCompositeFrameRef.current(totalLetters);
+        drawCompositeFrameRef.current(totalLetters, null);
       }
 
       const progressValue = computeOverallProgress(
@@ -683,13 +806,14 @@ export function UndergroundRadioSpray({
         lastUiEmit = now;
       }
 
-      const shouldContinue = phaseRef.current !== "done" || particlesRef.current.length > 0;
+      const shouldContinue =
+        pausedRef.current || phaseRef.current !== "done" || particlesRef.current.length > 0;
       if (shouldContinue) {
         rafRef.current = requestAnimationFrame(tick);
       }
     };
 
-    drawCompositeFrameRef.current(0);
+    drawCompositeFrameRef.current(0, null);
     rafRef.current = requestAnimationFrame(tick);
     return () => {
       cancelAnimationFrame(rafRef.current);
@@ -703,7 +827,6 @@ export function UndergroundRadioSpray({
     autoPlay,
     shakeDuration,
     letterDuration,
-    loop,
     restart,
     playKey,
     shouldReduceMotion,
@@ -720,7 +843,7 @@ export function UndergroundRadioSpray({
     let resizeTimer: number | undefined;
     const scheduleLayout = () => {
       window.clearTimeout(resizeTimer);
-      resizeTimer = window.setTimeout(() => applyResponsiveLayout(), 80);
+      resizeTimer = window.setTimeout(() => applyResponsiveLayoutRef.current(), 80);
     };
 
     const ro = new ResizeObserver(scheduleLayout);
@@ -736,9 +859,10 @@ export function UndergroundRadioSpray({
       window.removeEventListener("orientationchange", onViewportChange);
       window.visualViewport?.removeEventListener("resize", onViewportChange);
     };
-  }, [ready, applyResponsiveLayout]);
+  }, [ready]);
 
   const handlePointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    if (!tiltEnabledRef.current) return;
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect) return;
     tiltX.set((e.clientX - rect.left) / rect.width - 0.5);
@@ -756,8 +880,8 @@ export function UndergroundRadioSpray({
       className={`relative h-full min-h-[200px] w-full overflow-hidden ${className}`}
       style={{ backgroundColor: bgColor, ...style }}
       data-theme={theme}
-      onPointerMove={handlePointerMove}
-      onPointerLeave={handlePointerLeave}
+      onPointerMove={tiltEnabled ? handlePointerMove : undefined}
+      onPointerLeave={tiltEnabled ? handlePointerLeave : undefined}
     >
       <AmbientSurface theme={theme} />
 
@@ -772,8 +896,8 @@ export function UndergroundRadioSpray({
       <motion.div
         className="absolute inset-0"
         style={{
-          rotateX: stageRotateX,
-          rotateY: stageRotateY,
+          rotateX: tiltEnabled ? stageRotateX : 0,
+          rotateY: tiltEnabled ? stageRotateY : 0,
           transformPerspective: 1400,
           transformStyle: "preserve-3d",
         }}
@@ -786,13 +910,15 @@ export function UndergroundRadioSpray({
           role="img"
         />
 
-        {showCan && (
+        {showCanUi && showCan && (
           <motion.div
             className="pointer-events-none absolute z-20 -translate-x-[30%] -translate-y-[60%]"
             style={{
               left: canX,
               top: canY,
-              filter: "drop-shadow(0 28px 32px rgba(0,0,0,0.5))",
+              filter: sprayActive
+                ? `drop-shadow(0 20px 36px rgba(0,0,0,0.55)) drop-shadow(0 0 ${canSize * 0.5}px ${theme === "dark" ? "rgba(255,255,255,0.25)" : "rgba(0,0,0,0.15)"})`
+                : "drop-shadow(0 28px 32px rgba(0,0,0,0.5))",
             }}
           >
             <SprayCanMotion3D
@@ -818,6 +944,6 @@ export function UndergroundRadioSpray({
       )}
     </div>
   );
-}
+});
 
 export default UndergroundRadioSpray;
