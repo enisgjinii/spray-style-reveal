@@ -386,15 +386,6 @@ export function drawLetterProgressMask(
   maskCtx.arc(head.x, head.y, strokeW * 1.2, 0, Math.PI * 2);
   maskCtx.fill();
 
-  if (clamped > 0.55) {
-    const lx = fit.offsetX + letter.x * fit.scale;
-    const ly = fit.offsetY + letter.y * fit.scale;
-    const lw = letter.width * fit.scale;
-    const lh = letter.height * fit.scale;
-    maskCtx.globalAlpha = Math.min(1, (clamped - 0.55) / 0.45);
-    maskCtx.fillStyle = "#ffffff";
-    maskCtx.fillRect(lx, ly, lw, lh);
-  }
   maskCtx.restore();
 
   const splatR = Math.max(10, 18 * fit.scale);
