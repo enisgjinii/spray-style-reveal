@@ -14,6 +14,7 @@ import { SprayCanMotion3D } from "@/components/SprayCanMotion3D";
 import {
   computeFitTransform,
   drawLetterProgressMask,
+  drawWallSprayResidue,
   easeSprayProgress,
   getResponsivePadding,
   pickLayout,
@@ -159,6 +160,7 @@ export const UndergroundRadioSpray = forwardRef<
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const maskCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const accumulatedRef = useRef<HTMLCanvasElement | null>(null);
+  const residueCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const loopTimeoutRef = useRef<number | null>(null);
 
   const preparedRef = useRef<PreparedLetter[]>([]);
@@ -264,6 +266,11 @@ export const UndergroundRadioSpray = forwardRef<
     if (mask) {
       const ctx = mask.getContext("2d");
       ctx?.clearRect(0, 0, mask.width, mask.height);
+    }
+    const residue = residueCanvasRef.current;
+    if (residue) {
+      const ctx = residue.getContext("2d");
+      ctx?.clearRect(0, 0, residue.width, residue.height);
     }
   }, []);
 
@@ -389,6 +396,7 @@ export const UndergroundRadioSpray = forwardRef<
       const bgCanvas = bgCanvasRef.current;
       const canvas = canvasRef.current;
       const accumulated = accumulatedRef.current;
+      const residue = residueCanvasRef.current;
       if (!bgCanvas || !canvas || !accumulated) return;
 
       const bgCtx = bgCanvas.getContext("2d");
@@ -400,6 +408,7 @@ export const UndergroundRadioSpray = forwardRef<
 
       drawSceneBackground(bgCtx, bgCanvas);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (residue) ctx.drawImage(residue, 0, 0);
       ctx.drawImage(accumulated, 0, 0);
 
       if (letterIndex < layouts.length && maskCanvas) {
@@ -440,8 +449,13 @@ export const UndergroundRadioSpray = forwardRef<
 
   const refreshThemeVisuals = useCallback(() => {
     const maskCanvas = maskCanvasRef.current;
+    const residueCanvas = residueCanvasRef.current;
     const completed = letterIndexRef.current;
     const layouts = layoutsRef.current;
+
+    if (residueCanvas) {
+      residueCanvas.getContext("2d")?.clearRect(0, 0, residueCanvas.width, residueCanvas.height);
+    }
 
     repaintAccumulated(completed);
 
@@ -497,6 +511,7 @@ export const UndergroundRadioSpray = forwardRef<
 
     if (!maskCanvasRef.current) maskCanvasRef.current = document.createElement("canvas");
     if (!accumulatedRef.current) accumulatedRef.current = document.createElement("canvas");
+    if (!residueCanvasRef.current) residueCanvasRef.current = document.createElement("canvas");
     if (maskCanvasRef.current.width !== nextW || maskCanvasRef.current.height !== nextH) {
       maskCanvasRef.current.width = nextW;
       maskCanvasRef.current.height = nextH;
@@ -506,6 +521,11 @@ export const UndergroundRadioSpray = forwardRef<
     if (accumulatedRef.current.width !== nextW || accumulatedRef.current.height !== nextH) {
       accumulatedRef.current.width = nextW;
       accumulatedRef.current.height = nextH;
+    }
+    if (residueCanvasRef.current.width !== nextW || residueCanvasRef.current.height !== nextH) {
+      residueCanvasRef.current.width = nextW;
+      residueCanvasRef.current.height = nextH;
+      residueCanvasRef.current.getContext("2d")?.clearRect(0, 0, nextW, nextH);
     }
 
     const gap = getLetterGap(cssW);
@@ -641,12 +661,14 @@ export const UndergroundRadioSpray = forwardRef<
     const canvas = canvasRef.current;
     const maskCanvas = maskCanvasRef.current;
     const accumulated = accumulatedRef.current;
-    if (!bgCanvas || !canvas || !maskCanvas || !accumulated) return;
+    const residueCanvas = residueCanvasRef.current;
+    if (!bgCanvas || !canvas || !maskCanvas || !accumulated || !residueCanvas) return;
 
     const bgCtx = bgCanvas.getContext("2d");
     const ctx = canvas.getContext("2d");
     const maskCtx = maskCanvas.getContext("2d");
-    if (!bgCtx || !ctx || !maskCtx) return;
+    const residueCtx = residueCanvas.getContext("2d");
+    if (!bgCtx || !ctx || !maskCtx || !residueCtx) return;
 
     const layouts = layoutsRef.current;
     const totalLetters = layouts.length;
@@ -679,6 +701,20 @@ export const UndergroundRadioSpray = forwardRef<
       const nozzleAngle = Math.atan2(pts[nozzleIdx].y - prev.y, pts[nozzleIdx].x - prev.x);
       canX.set(nozzle.x / dpr);
       canY.set(nozzle.y / dpr);
+
+      const residueStart = lastStampIdxRef.current + 1;
+      if (nozzleIdx >= residueStart) {
+        drawWallSprayResidue(
+          residueCtx,
+          letter,
+          fit,
+          residueStart,
+          nozzleIdx,
+          paintColorRef.current,
+          themeRef.current,
+        );
+        lastStampIdxRef.current = nozzleIdx;
+      }
 
       if (particlesEnabledRef.current) {
         spawnSprayParticles(

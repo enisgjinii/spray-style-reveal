@@ -245,6 +245,9 @@ export interface Particle {
   life: number;
   size: number;
   alpha: number;
+  drag?: number;
+  glow?: number;
+  gravity?: number;
 }
 
 /** Single aerosol speckle. */
@@ -319,6 +322,241 @@ export function easeSprayProgress(t: number): number {
   return 1 - (1 - c) ** 2.4;
 }
 
+function seededUnit(seed: number): number {
+  const x = Math.sin(seed * 12.9898) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+function drawSmoothPath(
+  ctx: CanvasRenderingContext2D,
+  points: Point[],
+  width: number,
+  alpha: number,
+) {
+  if (points.length < 2) return;
+
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = width;
+  ctx.globalAlpha = alpha;
+  ctx.beginPath();
+  ctx.moveTo(points[0].x, points[0].y);
+
+  for (let i = 1; i < points.length - 1; i++) {
+    const current = points[i];
+    const next = points[i + 1];
+    ctx.quadraticCurveTo(current.x, current.y, (current.x + next.x) / 2, (current.y + next.y) / 2);
+  }
+
+  const last = points[points.length - 1];
+  ctx.lineTo(last.x, last.y);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawPressurePasses(maskCtx: CanvasRenderingContext2D, points: Point[], strokeW: number) {
+  drawSmoothPath(maskCtx, points, strokeW * 2.45, 0.12);
+  drawSmoothPath(maskCtx, points, strokeW * 1.85, 0.22);
+
+  for (let pass = 0; pass < 3; pass++) {
+    const jittered = points.map((p, i) => {
+      const n = seededUnit(i * 17 + pass * 101);
+      const wobble = (n - 0.5) * strokeW * 0.18;
+      const prev = points[Math.max(0, i - 1)];
+      const next = points[Math.min(points.length - 1, i + 1)];
+      const angle = Math.atan2(next.y - prev.y, next.x - prev.x) + Math.PI / 2;
+      return {
+        x: p.x + Math.cos(angle) * wobble,
+        y: p.y + Math.sin(angle) * wobble,
+      };
+    });
+    drawSmoothPath(maskCtx, jittered, strokeW * (1.08 - pass * 0.12), 0.24);
+  }
+
+  drawSmoothPath(maskCtx, points, strokeW * 0.96, 0.92);
+}
+
+function drawSettledCoverage(maskCtx: CanvasRenderingContext2D, points: Point[], strokeW: number) {
+  const step = Math.max(4, Math.floor(points.length / 34));
+
+  maskCtx.save();
+  for (let i = 0; i < points.length; i += step) {
+    const p = points[i];
+    const pulse = 0.72 + seededUnit(i * 43) * 0.56;
+    const radius = strokeW * pulse;
+    const fill = maskCtx.createRadialGradient(p.x, p.y, 0, p.x, p.y, radius);
+    fill.addColorStop(0, "rgba(255,255,255,0.62)");
+    fill.addColorStop(0.55, "rgba(255,255,255,0.28)");
+    fill.addColorStop(1, "rgba(255,255,255,0)");
+    maskCtx.fillStyle = fill;
+    maskCtx.beginPath();
+    maskCtx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+    maskCtx.fill();
+  }
+  maskCtx.restore();
+}
+
+function drawMaskSpeckles(maskCtx: CanvasRenderingContext2D, points: Point[], strokeW: number) {
+  const step = Math.max(3, Math.floor(points.length / 42));
+
+  maskCtx.save();
+  maskCtx.fillStyle = "#ffffff";
+  for (let i = 0; i < points.length; i += step) {
+    const p = points[i];
+    const prev = points[Math.max(0, i - 1)];
+    const next = points[Math.min(points.length - 1, i + 1)];
+    const normal = Math.atan2(next.y - prev.y, next.x - prev.x) + Math.PI / 2;
+
+    for (let j = 0; j < 7; j++) {
+      const seed = i * 89 + j * 23;
+      const side = seededUnit(seed) > 0.5 ? 1 : -1;
+      const drift = (0.35 + seededUnit(seed + 1) * 1.55) * strokeW * side;
+      const along = (seededUnit(seed + 2) - 0.5) * strokeW * 0.9;
+      const dot = 0.9 + seededUnit(seed + 3) * strokeW * 0.055;
+      maskCtx.globalAlpha = 0.16 + seededUnit(seed + 4) * 0.26;
+      maskCtx.beginPath();
+      maskCtx.arc(
+        p.x + Math.cos(normal) * drift + Math.cos(normal - Math.PI / 2) * along,
+        p.y + Math.sin(normal) * drift + Math.sin(normal - Math.PI / 2) * along,
+        dot,
+        0,
+        Math.PI * 2,
+      );
+      maskCtx.fill();
+    }
+  }
+  maskCtx.restore();
+}
+
+function rgbaFromHex(color: string, alpha: number) {
+  const rgb = hexToRgb(color);
+  return `rgba(${rgb.r},${rgb.g},${rgb.b},${alpha})`;
+}
+
+function drawResidueDot(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number,
+  alpha: number,
+  color: string,
+) {
+  const soft = ctx.createRadialGradient(x, y, 0, x, y, radius);
+  soft.addColorStop(0, rgbaFromHex(color, alpha));
+  soft.addColorStop(0.48, rgbaFromHex(color, alpha * 0.32));
+  soft.addColorStop(1, rgbaFromHex(color, 0));
+  ctx.fillStyle = soft;
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawPaintRun(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  length: number,
+  width: number,
+  color: string,
+  seed: number,
+) {
+  const bend = (seededUnit(seed + 1) - 0.5) * length * 0.24;
+  const endX = x + bend;
+  const endY = y + length;
+  const midX = x + bend * 0.38;
+  const midY = y + length * 0.52;
+
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = rgbaFromHex(color, 0.28 + seededUnit(seed + 2) * 0.2);
+  ctx.lineWidth = width;
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.quadraticCurveTo(midX, midY, endX, endY);
+  ctx.stroke();
+
+  drawResidueDot(ctx, endX, endY, width * (1.7 + seededUnit(seed + 3)), 0.26, color);
+  ctx.restore();
+}
+
+export function drawWallSprayResidue(
+  ctx: CanvasRenderingContext2D,
+  letter: LetterLayout,
+  fit: ReturnType<typeof computeFitTransform>,
+  fromIndex: number,
+  toIndex: number,
+  paintColor: string,
+  theme: "dark" | "light",
+) {
+  const pts = letter.pathPoints;
+  if (pts.length < 2 || toIndex < fromIndex) return;
+
+  const start = Math.max(1, fromIndex);
+  const end = Math.min(pts.length - 1, toIndex);
+  const scale = Math.max(0.7, fit.scale);
+  const hazeScale = theme === "dark" ? 1 : 0.82;
+
+  ctx.save();
+  ctx.globalCompositeOperation = "source-over";
+
+  for (let i = start; i <= end; i++) {
+    const current = toCanvasPoint(letter, pts[i], fit);
+    const prevPt = pts[Math.max(0, i - 1)];
+    const nextPt = pts[Math.min(pts.length - 1, i + 1)];
+    const tangent = Math.atan2(nextPt.y - prevPt.y, nextPt.x - prevPt.x);
+    const normal = tangent + Math.PI / 2;
+    const seedBase = i * 97 + letter.char.charCodeAt(0) * 31;
+
+    if (i % 2 === 0) {
+      const mistRadius = (15 + seededUnit(seedBase) * 18) * scale * hazeScale;
+      const mistOffset = (seededUnit(seedBase + 1) - 0.5) * mistRadius * 0.58;
+      drawResidueDot(
+        ctx,
+        current.x + Math.cos(normal) * mistOffset,
+        current.y + Math.sin(normal) * mistOffset,
+        mistRadius,
+        theme === "dark" ? 0.055 : 0.032,
+        paintColor,
+      );
+    }
+
+    if (i % 3 === 0) {
+      for (let j = 0; j < 5; j++) {
+        const seed = seedBase + j * 19;
+        const spread = (10 + seededUnit(seed) * 42) * scale;
+        const fan = tangent + (seededUnit(seed + 1) - 0.5) * 1.55;
+        const side = (seededUnit(seed + 2) - 0.5) * spread * 0.42;
+        const dist = seededUnit(seed + 3) * spread;
+        const x = current.x + Math.cos(fan) * dist * 0.42 + Math.cos(normal) * side;
+        const y = current.y + Math.sin(fan) * dist * 0.42 + Math.sin(normal) * side;
+        const dot = (0.8 + seededUnit(seed + 4) * 2.9) * scale;
+        drawResidueDot(ctx, x, y, dot, 0.08 + seededUnit(seed + 5) * 0.12, paintColor);
+      }
+    }
+
+    if (i > pts.length * 0.08 && i % 9 === 0 && seededUnit(seedBase + 7) > 0.83) {
+      const dripStart = {
+        x: current.x + Math.cos(normal) * (seededUnit(seedBase + 8) - 0.5) * 22 * scale,
+        y: current.y + Math.sin(normal) * (seededUnit(seedBase + 9) - 0.5) * 12 * scale,
+      };
+      drawPaintRun(
+        ctx,
+        dripStart.x,
+        dripStart.y,
+        (18 + seededUnit(seedBase + 10) * 38) * scale,
+        (1.1 + seededUnit(seedBase + 11) * 2.1) * scale,
+        paintColor,
+        seedBase,
+      );
+    }
+  }
+
+  ctx.restore();
+}
+
 /**
  * Paint a reveal mask for the current letter: thick path stroke + bloom at the
  * spray head so the letter visibly grows along the graffiti path each frame.
@@ -348,34 +586,15 @@ export function drawLetterProgressMask(
 
   const endIdx = Math.max(1, Math.floor(clamped * (pts.length - 1)));
   const strokeW = Math.max(36, 54 * fit.scale);
+  const travelled = pts.slice(0, endIdx + 1).map((p) => toCanvasPoint(letter, p, fit));
 
-  maskCtx.save();
-  maskCtx.lineCap = "round";
-  maskCtx.lineJoin = "round";
-
-  maskCtx.strokeStyle = "#ffffff";
-  maskCtx.lineWidth = strokeW * 1.65;
-  maskCtx.globalAlpha = 0.28;
-  maskCtx.beginPath();
-  const first = toCanvasPoint(letter, pts[0], fit);
-  maskCtx.moveTo(first.x, first.y);
-  for (let i = 1; i <= endIdx; i++) {
-    const p = toCanvasPoint(letter, pts[i], fit);
-    maskCtx.lineTo(p.x, p.y);
-  }
-  maskCtx.stroke();
-
-  maskCtx.lineWidth = strokeW;
-  maskCtx.globalAlpha = 0.98;
-  maskCtx.beginPath();
-  maskCtx.moveTo(first.x, first.y);
-  for (let i = 1; i <= endIdx; i++) {
-    const p = toCanvasPoint(letter, pts[i], fit);
-    maskCtx.lineTo(p.x, p.y);
-  }
-  maskCtx.stroke();
+  drawSettledCoverage(maskCtx, travelled, strokeW);
+  drawPressurePasses(maskCtx, travelled, strokeW);
+  drawMaskSpeckles(maskCtx, travelled, strokeW);
 
   const head = toCanvasPoint(letter, pts[endIdx], fit);
+
+  maskCtx.save();
   const bloom = maskCtx.createRadialGradient(head.x, head.y, 0, head.x, head.y, strokeW * 1.2);
   bloom.addColorStop(0, "rgba(255,255,255,1)");
   bloom.addColorStop(0.4, "rgba(255,255,255,0.65)");
@@ -408,17 +627,23 @@ export function spawnSprayParticles(
   count: number,
 ) {
   for (let i = 0; i < count; i++) {
-    const spread = (Math.random() - 0.5) * 1.35;
-    const speed = (Math.random() * 3.2 + 1.1) * scale;
+    const mist = Math.random() > 0.22;
+    const spread = (Math.random() - 0.5) * (mist ? 1.55 : 0.8);
+    const speed = (Math.random() * (mist ? 3.7 : 2.2) + (mist ? 1.2 : 0.55)) * scale;
     const dir = angle + spread;
+    const cross = angle + Math.PI / 2;
+    const backscatter = (Math.random() - 0.5) * 8 * scale;
     pool.push({
-      x: x + (Math.random() - 0.5) * 10 * scale,
-      y: y + (Math.random() - 0.5) * 10 * scale,
+      x: x + Math.cos(cross) * backscatter + (Math.random() - 0.5) * 6 * scale,
+      y: y + Math.sin(cross) * backscatter + (Math.random() - 0.5) * 6 * scale,
       vx: Math.cos(dir) * speed,
-      vy: Math.sin(dir) * speed + Math.random() * 0.8 * scale,
-      life: Math.random() * 0.5 + 0.2,
-      size: (Math.random() * 2.2 + 0.5) * scale,
-      alpha: Math.random() * 0.55 + 0.3,
+      vy: Math.sin(dir) * speed + Math.random() * (mist ? 0.5 : 1.8) * scale,
+      life: Math.random() * (mist ? 0.58 : 0.9) + (mist ? 0.18 : 0.32),
+      size: (Math.random() * (mist ? 1.6 : 3.8) + (mist ? 0.35 : 1.1)) * scale,
+      alpha: Math.random() * (mist ? 0.36 : 0.48) + (mist ? 0.18 : 0.28),
+      drag: mist ? 1.2 + Math.random() * 0.9 : 0.5 + Math.random() * 0.45,
+      glow: mist ? 4.8 + Math.random() * 2.6 : 2.8 + Math.random() * 1.6,
+      gravity: mist ? 7 + Math.random() * 7 : 18 + Math.random() * 18,
     });
   }
 }
@@ -439,15 +664,15 @@ export function updateAndDrawParticles(
     const p = particles[i];
     p.x += p.vx * dt * 58;
     p.y += p.vy * dt * 58;
-    p.vy += dt * 14 * p.size;
-    p.vx *= 1 - dt * 0.8;
+    p.vy += dt * (p.gravity ?? 14) * p.size;
+    p.vx *= 1 - dt * (p.drag ?? 0.8);
     p.life -= dt;
     if (p.life <= 0) {
       particles.splice(i, 1);
       continue;
     }
     const a = Math.min(1, p.life * 2.8) * p.alpha;
-    const glowR = p.size * (theme === "dark" ? 4.2 : 3.2);
+    const glowR = p.size * (p.glow ?? (theme === "dark" ? 4.2 : 3.2));
     const glow = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, glowR);
     glow.addColorStop(0, `rgba(${rgb.r},${rgb.g},${rgb.b},${a * 0.45})`);
     glow.addColorStop(0.45, `rgba(${rgb.r},${rgb.g},${rgb.b},${a * 0.12})`);
