@@ -14,4 +14,6 @@ The combined PDF is saved at:
 output/pdf/undergroundradio-spray-reveal-handover.pdf
 ```
 
-The PDF was rendered back to page images during verification; those temporary render files were not kept in the handover package.
+Source HTML for the PDF: `handover/CLIENT_HANDOVER.html`
+
+The PDF was generated with Chrome headless on July 12, 2026.

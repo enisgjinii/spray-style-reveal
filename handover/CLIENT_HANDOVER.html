@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Undergroundradio Spray Reveal — Client Handover</title>
+  <style>
+    @page { margin: 18mm 16mm; size: A4; }
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+      color: #1f2328;
+      font-size: 11pt;
+      line-height: 1.55;
+      max-width: 780px;
+      margin: 0 auto;
+      padding: 24px 0;
+    }
+    h1 {
+      font-size: 22pt;
+      border-bottom: 2px solid #d0d7de;
+      padding-bottom: 8px;
+      margin: 0 0 6px;
+    }
+    h2 {
+      font-size: 14pt;
+      margin-top: 28px;
+      margin-bottom: 10px;
+      color: #0969da;
+    }
+    h3 { font-size: 12pt; margin-top: 18px; }
+    .meta { color: #656d76; margin-bottom: 24px; }
+    table { width: 100%; border-collapse: collapse; margin: 12px 0 20px; font-size: 10pt; }
+    th, td { border: 1px solid #d0d7de; padding: 8px 10px; text-align: left; }
+    th { background: #f6f8fa; font-weight: 600; }
+    code, pre {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      background: #f6f8fa;
+      border-radius: 4px;
+    }
+    code { padding: 2px 5px; font-size: 9.5pt; }
+    pre {
+      padding: 12px 14px;
+      overflow-x: auto;
+      font-size: 9.5pt;
+      line-height: 1.45;
+      border: 1px solid #d0d7de;
+    }
+    ul { padding-left: 20px; }
+    li { margin: 4px 0; }
+    a { color: #0969da; text-decoration: none; }
+    .done { color: #1a7f37; font-weight: 600; }
+    .footer {
+      margin-top: 36px;
+      padding-top: 12px;
+      border-top: 1px solid #d0d7de;
+      color: #656d76;
+      font-size: 9.5pt;
+    }
+    .checklist li { list-style: none; margin-left: -20px; }
+    .checklist li::before { content: "✓ "; color: #1a7f37; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <h1>Undergroundradio Spray Reveal</h1>
+  <p class="meta"><strong>Client Handover</strong> · July 12, 2026 · Client: imh0techp · Developer: Enis Gjini</p>
+
+  <h2>Summary</h2>
+  <p>
+    Custom React spray-paint SVG reveal animation for the <strong>undergroundradio</strong> logo,
+    integrated into your Next.js application as a full-viewport homepage background.
+    The logo is drawn letter-by-letter with a 3D spray can, particle mist, responsive scaling,
+    and dark/light theme support.
+  </p>
+
+  <h2>Deliverables</h2>
+  <h3>1. Standalone component package</h3>
+  <ul>
+    <li><strong>Live demo:</strong> <a href="https://spray-style-reveal.vercel.app/">spray-style-reveal.vercel.app</a></li>
+    <li><strong>GitHub:</strong> <a href="https://github.com/enisgjinii/spray-style-reveal">github.com/enisgjinii/spray-style-reveal</a></li>
+    <li>Reusable React component with options menu, keyboard shortcuts, and PNG export</li>
+  </ul>
+
+  <h3>2. Next.js integration</h3>
+  <ul>
+    <li>Branch: <code>feature/spray-background-layout</code></li>
+    <li>Background wired in <code>ug_radio_ux/src/app/layout.js</code></li>
+    <li>Wrapper: <code>ug_radio_ux/src/app/components/SprayBackground.tsx</code></li>
+    <li>Components: <code>ug_radio_ux/src/app/components/spraypaint-components/</code></li>
+    <li>Assets: <code>ug_radio_ux/public/assets/underground-radio/</code></li>
+  </ul>
+
+  <h2>Requirements Met</h2>
+  <table>
+    <thead><tr><th>Requirement</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td>Spray-paint drawing effect on supplied SVG letters</td><td class="done">Done</td></tr>
+      <tr><td>Spells "undergroundradio" in correct letter order</td><td class="done">Done</td></tr>
+      <tr><td>Shake can at start, then draw</td><td class="done">Done</td></tr>
+      <tr><td>White spray on dark background / light mode support</td><td class="done">Done</td></tr>
+      <tr><td>Mobile-first, responsive to screen size and zoom</td><td class="done">Done</td></tr>
+      <tr><td>Spray can with particles along SVG paths</td><td class="done">Done</td></tr>
+      <tr><td>Reusable React component</td><td class="done">Done</td></tr>
+      <tr><td>Integrated into Next.js layout background</td><td class="done">Done</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Key Files</h2>
+  <table>
+    <thead><tr><th>File</th><th>Purpose</th></tr></thead>
+    <tbody>
+      <tr><td><code>UndergroundRadioSpray.tsx</code></td><td>Main animation component</td></tr>
+      <tr><td><code>SprayCanMotion3D.tsx</code></td><td>Animated 3D spray can</td></tr>
+      <tr><td><code>svg-spray-utils.ts</code></td><td>SVG layout, masking, particles</td></tr>
+      <tr><td><code>SprayBackground.tsx</code></td><td>Next.js layout wrapper</td></tr>
+      <tr><td><code>layout.js</code></td><td>Root layout with background</td></tr>
+      <tr><td><code>public/assets/underground-radio/</code></td><td>16 SVG letter assets</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Run Locally</h2>
+  <h3>Standalone demo</h3>
+  <pre>cd spray-style-reveal
+pnpm install
+pnpm dev</pre>
+  <p>Open <code>http://127.0.0.1:5173/</code></p>
+
+  <h3>Next.js app</h3>
+  <pre>cd undergroundradio/ug_radio_ux
+npm install
+npm run dev</pre>
+  <p>Open <code>http://localhost:3000/</code> — animation runs as layout background.<br />
+  Visit <code>/test</code> for the full demo page with controls.</p>
+
+  <h2>Production Build</h2>
+  <pre># Standalone
+pnpm build
+
+# Next.js
+npm run build</pre>
+  <p>Both builds verified passing on July 12, 2026.</p>
+
+  <h2>Integration Notes</h2>
+  <ul>
+    <li>Fixed full-viewport background behind all pages</li>
+    <li><code>pointer-events-none</code> — does not block navigation or clicks</li>
+    <li>NavBar and page content sit above at <code>z-10</code></li>
+    <li>Dark theme default (black background, white spray)</li>
+    <li>User preferences read from <code>localStorage</code> on load</li>
+  </ul>
+
+  <h2>Delivery Checklist</h2>
+  <ul class="checklist">
+    <li>React spray-paint SVG reveal animation</li>
+    <li>Supplied SVG assets in correct order</li>
+    <li>3D spray can with shake, mist, and particles</li>
+    <li>Desktop and mobile responsive layout</li>
+    <li>Dark and light theme modes</li>
+    <li>Animation controls and PNG export (standalone demo)</li>
+    <li>Next.js layout background integration</li>
+    <li>Production builds verified</li>
+    <li>Screenshots captured</li>
+  </ul>
+
+  <div class="footer">
+    No git history was rewritten on either repository.<br />
+    Demo: https://spray-style-reveal.vercel.app/ · Repo: https://github.com/enisgjinii/spray-style-reveal
+  </div>
+</body>
+</html>
