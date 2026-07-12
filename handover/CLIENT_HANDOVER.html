@@ -58,6 +58,20 @@
     }
     .checklist li { list-style: none; margin-left: -20px; }
     .checklist li::before { content: "✓ "; color: #1a7f37; font-weight: bold; }
+    .screenshot {
+      border: 1px solid #d0d7de;
+      border-radius: 8px;
+      display: block;
+      margin: 10px 0 18px;
+      max-width: 100%;
+      page-break-inside: avoid;
+      width: 100%;
+    }
+    .screenshot-mobile {
+      margin-left: auto;
+      margin-right: auto;
+      max-width: 280px;
+    }
   </style>
 </head>
 <body>
@@ -160,6 +174,21 @@ npm run build</pre>
     <li>Production builds verified</li>
     <li>Screenshots captured</li>
   </ul>
+
+  <h2>Integration Screenshots</h2>
+  <p>Fresh screenshots from the Next.js integration branch.</p>
+
+  <h3>Desktop — Completed Background</h3>
+  <img class="screenshot" src="screenshots/next-home-desktop-finished.png" alt="Desktop completed spray reveal background in Next.js" />
+
+  <h3>Desktop — Animation In Progress</h3>
+  <img class="screenshot" src="screenshots/next-home-desktop-spraying.png" alt="Desktop spray reveal animation in progress in Next.js" />
+
+  <h3>Mobile — Completed Background</h3>
+  <img class="screenshot screenshot-mobile" src="screenshots/next-home-mobile-finished.png" alt="Mobile completed spray reveal background in Next.js" />
+
+  <h3>Mobile — Animation In Progress</h3>
+  <img class="screenshot screenshot-mobile" src="screenshots/next-home-mobile-spraying.png" alt="Mobile spray reveal animation in progress in Next.js" />
 
   <div class="footer">
     No git history was rewritten on either repository.<br />
